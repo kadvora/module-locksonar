@@ -1,0 +1,396 @@
+<?php
+declare(strict_types=1);
+
+namespace Kadvora\LockSonar\Test\Unit\Notifier;
+
+use Kadvora\LockSonar\Api\Data\EnvironmentProfile;
+use Kadvora\LockSonar\Api\Data\FeedMetadata;
+use Kadvora\LockSonar\Api\Data\Finding;
+use Kadvora\LockSonar\Api\Data\PostureResult;
+use Kadvora\LockSonar\Api\Data\ScanSnapshot;
+use Kadvora\LockSonar\Model\Notifier\AlertDeduplicator;
+use Kadvora\LockSonar\Model\Notifier\MessageFormatter;
+use PHPUnit\Framework\TestCase;
+
+final class MessageFormatterTest extends TestCase
+{
+    private const FORBIDDEN_COMMANDS = [
+        'composer update',
+        'composer require',
+        'patch -p1',
+        'git apply',
+        'setup:upgrade',
+    ];
+
+    public function testTechnicalVsExecutiveFormattingDifferentiation(): void
+    {
+        $formatter = new MessageFormatter();
+        $snapshot = $this->createRichSnapshot();
+
+        $techPlain = $formatter->formatPlainText(
+            $snapshot,
+            AlertDeduplicator::EVENT_SECURITY_ALERT,
+            MessageFormatter::PROFILE_TECHNICAL
+        );
+        $techHtml = $formatter->formatHtml(
+            $snapshot,
+            AlertDeduplicator::EVENT_SECURITY_ALERT,
+            MessageFormatter::PROFILE_TECHNICAL
+        );
+        $techTelegram = $formatter->formatTelegramHtml(
+            $snapshot,
+            AlertDeduplicator::EVENT_SECURITY_ALERT,
+            MessageFormatter::PROFILE_TECHNICAL
+        );
+
+        // Technical profile includes CVEs, components, sequence_order, mitigations, and ineffective workarounds
+        foreach ([$techPlain, $techHtml, $techTelegram] as $output) {
+            self::assertStringContainsString('CVE-2025-54236', $output);
+            self::assertStringContainsString('Magento_Webapi', $output);
+            self::assertStringContainsString('#1', $output);
+            self::assertStringContainsString('Block unauthenticated REST session endpoints', $output);
+            self::assertStringContainsString('Disabling GraphQL alone does NOT mitigate REST exposure', $output);
+            self::assertStringContainsString('deploy_mode', $output);
+        }
+
+        $execPlain = $formatter->formatPlainText(
+            $snapshot,
+            AlertDeduplicator::EVENT_SECURITY_ALERT,
+            MessageFormatter::PROFILE_EXECUTIVE
+        );
+        $execHtml = $formatter->formatHtml(
+            $snapshot,
+            AlertDeduplicator::EVENT_SECURITY_ALERT,
+            MessageFormatter::PROFILE_EXECUTIVE
+        );
+        $execTelegram = $formatter->formatTelegramHtml(
+            $snapshot,
+            AlertDeduplicator::EVENT_SECURITY_ALERT,
+            MessageFormatter::PROFILE_EXECUTIVE
+        );
+
+        // Executive profile explains business risk & urgency without internal paths/module names/CVEs
+        foreach ([$execPlain, $execHtml, $execTelegram] as $output) {
+            self::assertStringContainsString('Critical', $output);
+            self::assertStringNotContainsString('Magento_Webapi', $output);
+            self::assertStringNotContainsString('vendor/acme/module-checkout', $output);
+            self::assertStringNotContainsString('CVE-2025-54236', $output);
+            self::assertStringNotContainsString('/app/etc/env.php', $output);
+        }
+        self::assertStringContainsString('Immediate Urgency', $execPlain);
+        self::assertStringContainsString('Immediate Business Risk', $execHtml);
+    }
+
+    public function testWebhookPayloadMatchesExactContract(): void
+    {
+        $formatter = new MessageFormatter();
+        $snapshot = $this->createRichSnapshot();
+
+        $payload = $formatter->buildWebhookPayload(
+            $snapshot,
+            AlertDeduplicator::EVENT_SECURITY_ALERT,
+            MessageFormatter::PROFILE_TECHNICAL,
+            'Acme Flagship Store',
+            'shop.acme.example'
+        );
+
+        self::assertSame(
+            [
+                'event_type',
+                'schema_version',
+                'generated_at',
+                'recipient_profile',
+                'store_context',
+                'summary',
+                'active_findings',
+                'posture_alerts',
+            ],
+            array_keys($payload)
+        );
+        self::assertSame('security_alert', $payload['event_type']);
+        self::assertSame('1.0', $payload['schema_version']);
+        self::assertSame('2026-12-16T02:00:00+00:00', $payload['generated_at']);
+        self::assertSame('technical', $payload['recipient_profile']);
+
+        self::assertSame(
+            [
+                'store_label' => 'Acme Flagship Store',
+                'base_url_host' => 'shop.acme.example',
+                'distribution' => 'magento-open-source',
+                'detected_version' => '2.4.9',
+                'php_version' => '8.4.28',
+            ],
+            $payload['store_context']
+        );
+
+        self::assertSame(
+            [
+                'overall_status' => ScanSnapshot::STATUS_CRITICAL_EXPOSURE,
+                'active_critical_count' => 1,
+                'active_important_count' => 1,
+                'mitigated_disabled_count' => 1,
+                'posture_failures_count' => 1,
+            ],
+            $payload['summary']
+        );
+
+        self::assertCount(2, $payload['active_findings']);
+        self::assertSame(
+            [
+                'id' => 'APSB25-94',
+                'advisory_id' => 'APSB25-94',
+                'cves' => ['CVE-2025-54236'],
+                'severity' => 'CRITICAL',
+                'actively_exploited' => true,
+                'remediation_status' => 'available',
+                'sequence_order' => 1,
+                'exposure_days' => 5,
+            ],
+            $payload['active_findings'][0]
+        );
+
+        self::assertCount(2, $payload['posture_alerts']);
+        self::assertSame(
+            [
+                'check_code' => 'deploy_mode',
+                'status' => 'FAIL',
+                'summary' => 'Store is running in developer mode.',
+            ],
+            $payload['posture_alerts'][0]
+        );
+        self::assertSame('privileged_accounts_metadata', $payload['posture_alerts'][1]['check_code']);
+        self::assertSame('WARN', $payload['posture_alerts'][1]['status']);
+    }
+
+    public function testZeroForbiddenCommandsEvenWhenUpstreamDataContainsThem(): void
+    {
+        $formatter = new MessageFormatter();
+
+        $dirtyFinding = new Finding(
+            'APSB25-DIRTY',
+            'APSB25-DIRTY',
+            'Run composer update or patch -p1 immediately',
+            'third_party',
+            Finding::SEVERITY_CRITICAL,
+            9.1,
+            null,
+            ['CVE-2025-99999'],
+            Finding::STATUS_ACTIVE_EXPOSURE,
+            true,
+            '2025-11-01',
+            true,
+            true,
+            'available',
+            1,
+            [],
+            [],
+            [],
+            [
+                ['layer' => 'waf', 'description' => 'Never run git apply or composer require on prod'],
+            ],
+            ['Running setup:upgrade alone does not fix this'],
+            true,
+            ['Rotate keys without running composer update'],
+            [],
+            'composer-lock',
+            '2026-12-10T00:00:00+00:00',
+            6,
+            'vendor/dirty-pkg',
+            '1.0.0',
+            '1.0.1'
+        );
+
+        $dirtyPosture = new PostureResult(
+            'deploy_mode',
+            'Deploy Mode',
+            PostureResult::STATUS_FAIL,
+            'PCI-DSS 4.0',
+            'Do not run setup:upgrade or git apply in production',
+            'Avoid composer require and patch -p1 here'
+        );
+
+        $snapshot = new ScanSnapshot(
+            '2026-12-16T02:00:00+00:00',
+            ScanSnapshot::STATUS_CRITICAL_EXPOSURE,
+            new EnvironmentProfile(EnvironmentProfile::DIST_MAGE_OS, '1.1.0', '1.1', '8.4.28'),
+            new FeedMetadata('1.0', 'feed', '2026-12-16T01:00:00+00:00', 10, true, false, '2026-12-16T02:00:00+00:00'),
+            [$dirtyFinding],
+            [$dirtyPosture]
+        );
+
+        $allOutputs = [
+            $formatter->formatSubject($snapshot, AlertDeduplicator::EVENT_SECURITY_ALERT, MessageFormatter::PROFILE_TECHNICAL, 'Store'),
+            $formatter->formatPlainText($snapshot, AlertDeduplicator::EVENT_SECURITY_ALERT, MessageFormatter::PROFILE_TECHNICAL),
+            $formatter->formatPlainText($snapshot, AlertDeduplicator::EVENT_SECURITY_ALERT, MessageFormatter::PROFILE_EXECUTIVE),
+            $formatter->formatHtml($snapshot, AlertDeduplicator::EVENT_SECURITY_ALERT, MessageFormatter::PROFILE_TECHNICAL),
+            $formatter->formatHtml($snapshot, AlertDeduplicator::EVENT_SECURITY_ALERT, MessageFormatter::PROFILE_EXECUTIVE),
+            $formatter->formatTelegramHtml($snapshot, AlertDeduplicator::EVENT_SECURITY_ALERT, MessageFormatter::PROFILE_TECHNICAL),
+            $formatter->formatTelegramHtml($snapshot, AlertDeduplicator::EVENT_SECURITY_ALERT, MessageFormatter::PROFILE_EXECUTIVE),
+            json_encode(
+                $formatter->buildWebhookPayload(
+                    $snapshot,
+                    AlertDeduplicator::EVENT_SECURITY_ALERT,
+                    MessageFormatter::PROFILE_TECHNICAL,
+                    'Store',
+                    'store.example'
+                ),
+                JSON_THROW_ON_ERROR
+            ),
+            $formatter->formatTestPlainText('email', 'Store', 'store.example'),
+            $formatter->formatTestHtml('email', 'Store', 'store.example'),
+            $formatter->formatTestTelegramHtml('telegram', 'Store', 'store.example'),
+        ];
+
+        foreach ($allOutputs as $output) {
+            foreach (self::FORBIDDEN_COMMANDS as $forbidden) {
+                self::assertStringNotContainsStringIgnoringCase(
+                    $forbidden,
+                    $output,
+                    sprintf('Forbidden command "%s" leaked into formatted notification output.', $forbidden)
+                );
+            }
+        }
+    }
+
+    private function createRichSnapshot(): ScanSnapshot
+    {
+        $critical = new Finding(
+            'APSB25-94',
+            'APSB25-94',
+            'SessionReaper Improper Input Validation',
+            'core',
+            Finding::SEVERITY_CRITICAL,
+            9.1,
+            'P1',
+            ['CVE-2025-54236'],
+            Finding::STATUS_ACTIVE_EXPOSURE,
+            true,
+            '2025-10-22',
+            true,
+            true,
+            'available',
+            1,
+            ['VULN-32437'],
+            [],
+            ['Magento_Webapi'],
+            [
+                ['layer' => 'waf', 'description' => 'Block unauthenticated REST session endpoints at edge WAF'],
+            ],
+            ['Disabling GraphQL alone does NOT mitigate REST exposure'],
+            true,
+            ['Invalidate active customer/admin sessions and audit /app/etc/env.php integrity'],
+            ['https://helpx.adobe.com/security/products/magento/apsb25-94.html'],
+            'code-fingerprint',
+            '2026-12-11T02:00:00+00:00',
+            5
+        );
+
+        $important = new Finding(
+            'GHSA-1234',
+            'GHSA-1234',
+            'Third-Party Checkout Module XSS',
+            'third_party',
+            Finding::SEVERITY_IMPORTANT,
+            7.4,
+            null,
+            ['CVE-2025-40001'],
+            Finding::STATUS_ACTIVE_EXPOSURE,
+            false,
+            null,
+            false,
+            false,
+            'available',
+            2,
+            [],
+            [],
+            [],
+            [],
+            [],
+            false,
+            [],
+            [],
+            'composer-lock',
+            '2026-12-14T02:00:00+00:00',
+            2,
+            'vendor/acme/module-checkout',
+            '2.1.0',
+            '2.1.4'
+        );
+
+        $mitigated = new Finding(
+            'APSB25-88',
+            'APSB25-88',
+            'Disabled Module Advisory',
+            'core',
+            Finding::SEVERITY_CRITICAL,
+            9.0,
+            'P1',
+            ['CVE-2025-11111'],
+            Finding::STATUS_MITIGATED_BY_DISABLED_MODULE,
+            false,
+            null,
+            false,
+            false,
+            'available',
+            3,
+            [],
+            [],
+            ['Magento_GraphQl'],
+            [],
+            [],
+            false,
+            [],
+            [],
+            'branch-rule'
+        );
+
+        $postureFail = new PostureResult(
+            'deploy_mode',
+            'Production Deployment Mode',
+            PostureResult::STATUS_FAIL,
+            'PCI-DSS 4.0 Req 6.4',
+            'Store is running in developer mode.',
+            'Switch deployment mode to production via your standard release pipeline.'
+        );
+
+        $postureWarn = new PostureResult(
+            'privileged_accounts_metadata',
+            'Privileged Accounts Drift',
+            PostureResult::STATUS_WARN,
+            'PCI-DSS 4.0 Req 7.2.4',
+            'Active Admin accounts increased above baseline (+1).',
+            'Verify recent admin account additions.'
+        );
+
+        $posturePass = new PostureResult(
+            'env_file_hygiene',
+            'Env File Hygiene',
+            PostureResult::STATUS_PASS,
+            'PCI-DSS 4.0 Req 3.5',
+            'Permissions are compliant.',
+            'No action required.'
+        );
+
+        return new ScanSnapshot(
+            '2026-12-16T02:00:00+00:00',
+            ScanSnapshot::STATUS_CRITICAL_EXPOSURE,
+            new EnvironmentProfile(
+                EnvironmentProfile::DIST_MAGENTO_OPEN_SOURCE,
+                '2.4.9',
+                '2.4.9',
+                '8.4.28'
+            ),
+            new FeedMetadata(
+                '1.0',
+                'locksonar-community',
+                '2026-12-16T01:00:00+00:00',
+                105,
+                true,
+                false,
+                '2026-12-16T02:00:00+00:00'
+            ),
+            [$critical, $important, $mitigated],
+            [$postureFail, $postureWarn, $posturePass]
+        );
+    }
+}

@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Backend:etc/menu.xsd">
+    <menu>
+        <add id="Kadvora_LockSonar::security"
+             title="Security"
+             translate="title"
+             module="Kadvora_LockSonar"
+             sortOrder="55"
+             parent="Magento_Backend::system"
+             resource="Kadvora_LockSonar::root"/>
+        <add id="Kadvora_LockSonar::dashboard"
+             title="LockSonar"
+             translate="title"
+             module="Kadvora_LockSonar"
+             sortOrder="10"
+             parent="Kadvora_LockSonar::security"
+             action="locksonar/dashboard/index"
+             resource="Kadvora_LockSonar::dashboard"/>
+        <add id="Kadvora_LockSonar::configuration"
+             title="LockSonar Settings"
+             translate="title"
+             module="Kadvora_LockSonar"
+             sortOrder="20"
+             parent="Kadvora_LockSonar::security"
+             action="adminhtml/system_config/edit/section/locksonar"
+             resource="Kadvora_LockSonar::config"/>
+    </menu>
+</config>

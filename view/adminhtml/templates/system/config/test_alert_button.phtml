@@ -1,0 +1,33 @@
+<?php
+declare(strict_types=1);
+
+use Kadvora\LockSonar\Block\Adminhtml\System\Config\TestAlertButton;
+use Magento\Framework\Escaper;
+
+/** @var TestAlertButton $block */
+/** @var Escaper $escaper */
+$buttonId = $block->getButtonHtmlId();
+$statusId = $buttonId . '_status';
+$initPayload = json_encode(
+    [
+        'url' => $block->getAjaxUrl(),
+        'channel' => $block->getChannelCode(),
+        'buttonId' => $buttonId,
+        'statusId' => $statusId,
+    ],
+    JSON_UNESCAPED_SLASHES
+);
+$mageInit = '{"Kadvora_LockSonar/js/test-alert": ' . ($initPayload !== false ? $initPayload : '{}') . '}';
+?>
+<div class="ls-test-alert-wrap"
+     data-mage-init="<?= $escaper->escapeHtmlAttr($mageInit) ?>">
+    <button type="button"
+            id="<?= $escaper->escapeHtmlAttr($buttonId) ?>"
+            class="action-default scalable ls-test-alert-btn">
+        <span><?= $escaper->escapeHtml($block->getButtonLabel()) ?></span>
+    </button>
+    <span id="<?= $escaper->escapeHtmlAttr($statusId) ?>"
+          class="ls-test-alert-status"
+          role="status"
+          aria-live="polite"></span>
+</div>

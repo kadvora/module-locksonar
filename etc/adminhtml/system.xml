@@ -1,0 +1,309 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_file.xsd">
+    <system>
+        <section id="locksonar" translate="label" type="text" sortOrder="45" showInDefault="1" showInWebsite="0" showInStore="0">
+            <label>LockSonar Security Monitor</label>
+            <tab>security</tab>
+            <resource>Kadvora_LockSonar::config</resource>
+
+            <group id="general" translate="label" type="text" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>General Vigilance</label>
+                <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Enable Passive Vigilance</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Enables scheduled read-only security scanning via Magento Cron. Does not modify storefront, checkout, or source files.</comment>
+                </field>
+                <field id="store_label" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Store / Environment Label</label>
+                    <comment>Human-readable label included in alerts, Technical Briefs, and Printable Executive Reports (e.g. "Acme EU Production").</comment>
+                </field>
+                <field id="cron_frequency" translate="label comment" type="select" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Scan Cadence</label>
+                    <source_model>Kadvora\LockSonar\Model\Config\Source\CronFrequency</source_model>
+                    <comment>Interval between scheduled passive scans executed by Magento Cron.</comment>
+                </field>
+                <field id="min_severity" translate="label comment" type="select" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Minimum Alert Severity</label>
+                    <source_model>Kadvora\LockSonar\Model\Config\Source\MinSeverity</source_model>
+                    <comment>Minimum vulnerability severity required to trigger outbound alert notifications.</comment>
+                </field>
+                <field id="heartbeat_enabled" translate="label comment" type="select" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Enable Periodic Health Heartbeat</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Optionally send periodic status summaries confirming LockSonar vigilance is active even when no new vulnerabilities are detected.</comment>
+                </field>
+                <field id="weekly_critical_reminder" translate="label comment" type="select" sortOrder="60" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Weekly Critical Exposure Reminder</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Re-notify configured channels once per week if CRITICAL active exposures remain unresolved.</comment>
+                </field>
+            </group>
+
+            <group id="feed" translate="label" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Feed Intelligence</label>
+                <field id="mode" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Intelligence Feed Tier</label>
+                    <source_model>Kadvora\LockSonar\Model\Config\Source\FeedMode</source_model>
+                    <comment>Community uses signed public threat intelligence. Pro authenticates with a Bearer token for rapid-response feeds.</comment>
+                </field>
+                <field id="feed_url" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Signed Feed JSON URL</label>
+                    <validate>required-entry validate-url</validate>
+                    <comment>HTTPS URL (or local Docker service URL) pointing to feed-v1.json.</comment>
+                </field>
+                <field id="signature_url" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Ed25519 Signature URL</label>
+                    <validate>required-entry validate-url</validate>
+                    <comment>Detached Ed25519 signature URL (feed-v1.json.sig) verified cryptographically prior to JSON parsing.</comment>
+                </field>
+                <field id="public_key_hex" translate="label comment" type="text" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Pinned Ed25519 Public Key (Hex)</label>
+                    <validate>required-entry</validate>
+                    <comment>64-character hexadecimal Ed25519 public key used to verify feed authenticity and reject tampered payloads.</comment>
+                </field>
+                <field id="stale_threshold_hours" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Stale Feed Threshold (Hours)</label>
+                    <validate>required-entry validate-digits validate-greater-than-zero</validate>
+                    <comment>Mark intelligence as STALE_FEED when the feed timestamp exceeds this age in hours.</comment>
+                </field>
+                <field id="bearer_token" translate="label comment" type="obscure" sortOrder="60" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Pro Feed Bearer Token</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment>Stored encrypted using Magento's encryption key. Sent only as an Authorization Bearer header when Pro mode is active.</comment>
+                    <depends>
+                        <field id="mode">pro</field>
+                    </depends>
+                </field>
+            </group>
+
+            <group id="alerts_email" translate="label" type="text" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Alert Channel: Email</label>
+                <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Enable Email Alerts</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Send alert digests via Magento mail transport or an independent standalone email channel.</comment>
+                </field>
+                <field id="recipient_profile" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Recipient Profile</label>
+                    <source_model>Kadvora\LockSonar\Model\Config\Source\RecipientProfile</source_model>
+                    <comment>Choose between technical remediation detail (Sysadmin/DevOps) or concise risk summaries (Executive/Agency).</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="recipients" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Recipient Email Addresses</label>
+                    <comment>Comma-separated email addresses to notify (e.g. secops@example.com, lead@agency.com).</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="from_email" translate="label comment" type="text" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Sender Email Address</label>
+                    <validate>validate-email</validate>
+                    <comment>Optional sender address override for LockSonar security notifications.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="from_name" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Sender Display Name</label>
+                    <comment>Display name for outbound LockSonar email alerts.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="transport_mode" translate="label comment" type="select" sortOrder="60" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Email Transport Mode</label>
+                    <source_model>Kadvora\LockSonar\Model\Config\Source\EmailTransportMode</source_model>
+                    <comment>Use Magento default transport or an isolated standalone HTTP API / SMTP relay resilient to store mail failures.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="api_provider" translate="label comment" type="select" sortOrder="70" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Standalone Email API Provider</label>
+                    <source_model>Kadvora\LockSonar\Model\Config\Source\StandaloneEmailProvider</source_model>
+                    <comment>Select the transactional HTTP email API provider.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                        <field id="transport_mode">standalone_api</field>
+                    </depends>
+                </field>
+                <field id="api_endpoint" translate="label comment" type="text" sortOrder="80" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Custom API Endpoint URL</label>
+                    <validate>validate-url</validate>
+                    <comment>Optional HTTPS endpoint override for self-hosted or custom transactional email APIs.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                        <field id="transport_mode">standalone_api</field>
+                    </depends>
+                </field>
+                <field id="api_key" translate="label comment" type="obscure" sortOrder="90" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Email Provider API Key</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment>Stored encrypted in Magento configuration.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                        <field id="transport_mode">standalone_api</field>
+                    </depends>
+                </field>
+                <field id="smtp_dsn" translate="label comment" type="obscure" sortOrder="100" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Standalone SMTP DSN</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment>Encrypted SMTP connection URI (e.g. smtps://user:pass@smtp.example.com:465).</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                        <field id="transport_mode">standalone_smtp</field>
+                    </depends>
+                </field>
+                <field id="test_alert" translate="label comment" type="button" sortOrder="110" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Verify Email Channel</label>
+                    <frontend_model>Kadvora\LockSonar\Block\Adminhtml\System\Config\TestAlertButton</frontend_model>
+                    <attribute type="channel">email</attribute>
+                    <comment>Save configuration first, then send a test alert to confirm email delivery.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+            </group>
+
+            <group id="alerts_telegram" translate="label" type="text" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Alert Channel: Telegram</label>
+                <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Enable Telegram Alerts</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Deliver instant security alerts directly to a Telegram Bot chat or operations group.</comment>
+                </field>
+                <field id="recipient_profile" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Recipient Profile</label>
+                    <source_model>Kadvora\LockSonar\Model\Config\Source\RecipientProfile</source_model>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="bot_token" translate="label comment" type="obscure" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Telegram Bot Token</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment>Encrypted BotFather token. Never written to logs or exported reports.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="chat_id" translate="label comment" type="text" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Telegram Chat ID</label>
+                    <comment>Target user, group, or channel chat identifier (e.g. -1001234567890).</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="test_alert" translate="label comment" type="button" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Verify Telegram Channel</label>
+                    <frontend_model>Kadvora\LockSonar\Block\Adminhtml\System\Config\TestAlertButton</frontend_model>
+                    <attribute type="channel">telegram</attribute>
+                    <comment>Save configuration first, then send a test message via the Telegram Bot API.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+            </group>
+
+            <group id="alerts_webhook" translate="label" type="text" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Alert Channel: Webhook</label>
+                <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Enable Webhook Alerts</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Push signed JSON alert events to Slack, Microsoft Teams, n8n, PagerDuty, or SIEM endpoints.</comment>
+                </field>
+                <field id="recipient_profile" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Recipient Profile</label>
+                    <source_model>Kadvora\LockSonar\Model\Config\Source\RecipientProfile</source_model>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="endpoint_url" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Webhook Endpoint URL</label>
+                    <validate>validate-url</validate>
+                    <comment>HTTPS webhook endpoint URL. Private loopback/metadata IP targets are rejected by SSRF guardrails.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="hmac_secret" translate="label comment" type="obscure" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>HMAC-SHA256 Signing Secret</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment>Optional encrypted secret used to sign payloads with an X-LockSonar-Signature: sha256=&lt;hmac&gt; header.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="test_alert" translate="label comment" type="button" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Verify Webhook Channel</label>
+                    <frontend_model>Kadvora\LockSonar\Block\Adminhtml\System\Config\TestAlertButton</frontend_model>
+                    <attribute type="channel">webhook</attribute>
+                    <comment>Save configuration first, then dispatch a test JSON event to verify connectivity.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+            </group>
+
+            <group id="alerts_cloud_relay" translate="label" type="text" sortOrder="60" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Alert Channel: Cloud Relay</label>
+                <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Enable Cloud Relay Alerts</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Forward alerts through a LockSonar Cloud Relay bridge for managed WhatsApp / SMS escalation.</comment>
+                </field>
+                <field id="recipient_profile" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Recipient Profile</label>
+                    <source_model>Kadvora\LockSonar\Model\Config\Source\RecipientProfile</source_model>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="endpoint_url" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Cloud Relay Endpoint URL</label>
+                    <validate>validate-url</validate>
+                    <comment>HTTPS endpoint of the managed Kadvora / agency Cloud Relay gateway.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="api_key" translate="label comment" type="obscure" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Cloud Relay API Key</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment>Encrypted Bearer/API credential for authenticating requests to the Cloud Relay gateway.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="store_identifier" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Store Identifier</label>
+                    <comment>Opaque tenant or store identifier assigned in the Cloud Relay console.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="destination_phone" translate="label comment" type="text" sortOrder="60" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Destination Phone (E.164)</label>
+                    <comment>Optional E.164 recipient phone number for WhatsApp/SMS routing (e.g. +34600112233).</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="test_alert" translate="label comment" type="button" sortOrder="70" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Verify Cloud Relay Channel</label>
+                    <frontend_model>Kadvora\LockSonar\Block\Adminhtml\System\Config\TestAlertButton</frontend_model>
+                    <attribute type="channel">cloud_relay</attribute>
+                    <comment>Save configuration first, then send a test ping through the Cloud Relay bridge.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+            </group>
+        </section>
+    </system>
+</config>

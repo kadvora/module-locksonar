@@ -2,10 +2,13 @@ parameters:
     level: 6
     paths:
         - Api
+        - Block
         - Console
+        - Controller
         - Cron
         - Logger
         - Model
+        - ViewModel
     bootstrapFiles:
         - Test/bootstrap.php
     treatPhpDocTypesAsCertain: false

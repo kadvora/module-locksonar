@@ -8,8 +8,10 @@ use Kadvora\LockSonar\Api\Data\Finding;
 use Kadvora\LockSonar\Api\Data\PostureResult;
 use Kadvora\LockSonar\Api\Data\ScanSnapshot;
 use Kadvora\LockSonar\Api\FeedClientInterface;
+use Kadvora\LockSonar\Api\NotificationDispatcherInterface;
 use Kadvora\LockSonar\Api\ScanRunnerInterface;
 use Kadvora\LockSonar\Api\StateStorageInterface;
+use Kadvora\LockSonar\Model\Notification\AdminInboxNotifier;
 use Kadvora\LockSonar\Model\Posture\PostureAuditorPool;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Psr\Log\LoggerInterface;
@@ -51,7 +53,9 @@ class ScanOrchestrator implements ScanRunnerInterface
         private readonly ExposureWindowTracker $exposureWindowTracker,
         private readonly PostureAuditorPool $postureAuditorPool,
         private readonly StateStorageInterface $stateStorage,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        private readonly ?NotificationDispatcherInterface $notificationDispatcher = null,
+        private readonly ?AdminInboxNotifier $adminInboxNotifier = null
     ) {
     }
 
@@ -106,7 +110,24 @@ class ScanOrchestrator implements ScanRunnerInterface
             $errors
         );
 
+        $previousSnapshot = $this->stateStorage->getLastSnapshot();
         $this->stateStorage->saveLastSnapshot($snapshot);
+
+        if ($this->adminInboxNotifier !== null) {
+            try {
+                $this->adminInboxNotifier->notifyNewCriticalExposures($snapshot, $previousSnapshot);
+            } catch (\Throwable $e) {
+                $this->logger->warning('[LockSonar] Admin inbox notification failed: ' . $e->getMessage());
+            }
+        }
+
+        if ($this->notificationDispatcher !== null) {
+            try {
+                $this->notificationDispatcher->dispatchSnapshot($snapshot, $now);
+            } catch (\Throwable $e) {
+                $this->logger->warning('[LockSonar] Notification dispatch failed: ' . $e->getMessage());
+            }
+        }
 
         $this->logger->info(
             sprintf(

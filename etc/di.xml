@@ -11,6 +11,10 @@
                 type="Kadvora\LockSonar\Model\Feed\SignatureVerifier"/>
     <preference for="Kadvora\LockSonar\Model\Feed\HttpFetcherInterface"
                 type="Kadvora\LockSonar\Model\Feed\CurlHttpFetcher"/>
+    <preference for="Kadvora\LockSonar\Api\NotificationDispatcherInterface"
+                type="Kadvora\LockSonar\Model\Notifier\NotificationPool"/>
+    <preference for="Kadvora\LockSonar\Model\Notifier\HttpPostClientInterface"
+                type="Kadvora\LockSonar\Model\Notifier\CurlHttpPostClient"/>
 
     <type name="Kadvora\LockSonar\Logger\Handler">
         <arguments>
@@ -60,6 +64,48 @@
     <type name="Kadvora\LockSonar\Cron\ScanJob">
         <arguments>
             <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
+        </arguments>
+    </type>
+
+    <type name="Kadvora\LockSonar\Model\Notification\AdminInboxNotifier">
+        <arguments>
+            <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
+        </arguments>
+    </type>
+
+    <type name="Kadvora\LockSonar\Model\Notifier\Channel\EmailChannel">
+        <arguments>
+            <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
+        </arguments>
+    </type>
+
+    <type name="Kadvora\LockSonar\Model\Notifier\Channel\TelegramChannel">
+        <arguments>
+            <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
+        </arguments>
+    </type>
+
+    <type name="Kadvora\LockSonar\Model\Notifier\Channel\WebhookChannel">
+        <arguments>
+            <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
+        </arguments>
+    </type>
+
+    <type name="Kadvora\LockSonar\Model\Notifier\Channel\CloudRelayChannel">
+        <arguments>
+            <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
+        </arguments>
+    </type>
+
+    <type name="Kadvora\LockSonar\Model\Notifier\NotificationPool">
+        <arguments>
+            <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
+            <argument name="channels" xsi:type="array">
+                <item name="email" xsi:type="object">Kadvora\LockSonar\Model\Notifier\Channel\EmailChannel</item>
+                <item name="telegram" xsi:type="object">Kadvora\LockSonar\Model\Notifier\Channel\TelegramChannel</item>
+                <item name="webhook" xsi:type="object">Kadvora\LockSonar\Model\Notifier\Channel\WebhookChannel</item>
+                <item name="cloud_relay" xsi:type="object">Kadvora\LockSonar\Model\Notifier\Channel\CloudRelayChannel</item>
+            </argument>
         </arguments>
     </type>
 

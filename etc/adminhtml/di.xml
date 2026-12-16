@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <type name="Kadvora\LockSonar\Controller\Adminhtml\Scan\Run">
+        <arguments>
+            <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
+        </arguments>
+    </type>
+
+    <type name="Kadvora\LockSonar\Controller\Adminhtml\Alert\Test">
+        <arguments>
+            <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
+        </arguments>
+    </type>
+
+    <type name="Kadvora\LockSonar\Model\Notification\AdminInboxNotifier">
+        <arguments>
+            <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
+        </arguments>
+    </type>
+</config>

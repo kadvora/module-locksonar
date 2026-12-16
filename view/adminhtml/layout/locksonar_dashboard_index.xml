@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
+    <head>
+        <css src="Kadvora_LockSonar::css/locksonar-admin.css"/>
+    </head>
+    <body>
+        <referenceContainer name="content">
+            <block class="Magento\Backend\Block\Template"
+                   name="locksonar.dashboard"
+                   template="Kadvora_LockSonar::dashboard.phtml">
+                <arguments>
+                    <argument name="view_model" xsi:type="object">Kadvora\LockSonar\ViewModel\DashboardViewModel</argument>
+                </arguments>
+            </block>
+        </referenceContainer>
+    </body>
+</page>

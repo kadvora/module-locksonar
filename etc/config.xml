@@ -5,9 +5,11 @@
         <locksonar>
             <general>
                 <enabled>1</enabled>
+                <store_label>Magento Store</store_label>
                 <cron_frequency>6h</cron_frequency>
                 <min_severity>IMPORTANT</min_severity>
                 <heartbeat_enabled>0</heartbeat_enabled>
+                <weekly_critical_reminder>1</weekly_critical_reminder>
             </general>
             <feed>
                 <mode>community</mode>
@@ -17,6 +19,38 @@
                 <bearer_token/>
                 <stale_threshold_hours>72</stale_threshold_hours>
             </feed>
+            <alerts_email>
+                <enabled>0</enabled>
+                <recipient_profile>technical</recipient_profile>
+                <recipients/>
+                <from_email>security@locksonar.local</from_email>
+                <from_name>LockSonar Security Monitor</from_name>
+                <transport_mode>magento_native</transport_mode>
+                <api_provider>resend</api_provider>
+                <api_endpoint/>
+                <api_key/>
+                <smtp_dsn/>
+            </alerts_email>
+            <alerts_telegram>
+                <enabled>0</enabled>
+                <recipient_profile>technical</recipient_profile>
+                <bot_token/>
+                <chat_id/>
+            </alerts_telegram>
+            <alerts_webhook>
+                <enabled>0</enabled>
+                <recipient_profile>technical</recipient_profile>
+                <endpoint_url/>
+                <hmac_secret/>
+            </alerts_webhook>
+            <alerts_cloud_relay>
+                <enabled>0</enabled>
+                <recipient_profile>executive</recipient_profile>
+                <endpoint_url/>
+                <api_key/>
+                <store_identifier/>
+                <destination_phone/>
+            </alerts_cloud_relay>
         </locksonar>
     </default>
 </config>

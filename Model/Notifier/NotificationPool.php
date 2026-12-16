@@ -1,0 +1,138 @@
+<?php
+declare(strict_types=1);
+
+namespace Kadvora\LockSonar\Model\Notifier;
+
+use Kadvora\LockSonar\Api\Data\ScanSnapshot;
+use Kadvora\LockSonar\Api\NotificationChannelInterface;
+use Kadvora\LockSonar\Api\NotificationDispatcherInterface;
+use Psr\Log\LoggerInterface;
+
+class NotificationPool implements NotificationDispatcherInterface
+{
+    /** @var array<string, NotificationChannelInterface> */
+    private array $channels = [];
+
+    /**
+     * @param AlertDeduplicator $deduplicator
+     * @param LoggerInterface $logger
+     * @param array<int|string, NotificationChannelInterface> $channels
+     */
+    public function __construct(
+        private readonly AlertDeduplicator $deduplicator,
+        private readonly LoggerInterface $logger,
+        array $channels = []
+    ) {
+        foreach ($channels as $channel) {
+            if ($channel instanceof NotificationChannelInterface) {
+                $this->channels[strtolower($channel->getCode())] = $channel;
+            }
+        }
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function dispatchSnapshot(ScanSnapshot $snapshot, ?\DateTimeImmutable $now = null): array
+    {
+        $eventType = $this->deduplicator->determineEvent($snapshot, $now);
+        if ($eventType === AlertDeduplicator::EVENT_NONE) {
+            $this->deduplicator->syncResolvedState($snapshot);
+            return [];
+        }
+
+        $results = [];
+        $anySuccess = false;
+
+        foreach ($this->channels as $code => $channel) {
+            if (!$channel->isEnabled()) {
+                continue;
+            }
+
+            try {
+                $result = $channel->send($snapshot, $eventType, $channel->getRecipientProfile());
+            } catch (\Throwable $exception) {
+                $this->logger->error(
+                    sprintf(
+                        '[LockSonar] Unhandled exception in notification channel "%s": %s',
+                        $code,
+                        $exception->getMessage()
+                    )
+                );
+                $result = new DeliveryResult(
+                    $code,
+                    false,
+                    'Channel threw an unexpected exception: ' . $exception->getMessage(),
+                    null,
+                    $eventType
+                );
+            }
+
+            $results[$code] = $result;
+            if ($result->isSuccess()) {
+                $anySuccess = true;
+            }
+
+            $this->logger->info(
+                sprintf(
+                    '[LockSonar] Notification channel=%s event=%s success=%s http_status=%s',
+                    $code,
+                    $eventType,
+                    $result->isSuccess() ? 'true' : 'false',
+                    $result->getHttpStatus() !== null ? (string) $result->getHttpStatus() : 'n/a'
+                )
+            );
+        }
+
+        if ($anySuccess) {
+            $this->deduplicator->recordEvent($snapshot, $eventType, $now);
+        }
+
+        return $results;
+    }
+
+    public function sendTestAlert(string $channelCode): DeliveryResult
+    {
+        $normalizedCode = strtolower(trim($channelCode));
+        if (!isset($this->channels[$normalizedCode])) {
+            return new DeliveryResult(
+                $normalizedCode,
+                false,
+                sprintf('Unknown notification channel "%s".', $normalizedCode),
+                null,
+                DeliveryResult::EVENT_TEST_ALERT
+            );
+        }
+
+        try {
+            $result = $this->channels[$normalizedCode]->sendTest();
+        } catch (\Throwable $exception) {
+            $this->logger->error(
+                sprintf(
+                    '[LockSonar] Test alert failed on channel "%s": %s',
+                    $normalizedCode,
+                    $exception->getMessage()
+                )
+            );
+
+            return new DeliveryResult(
+                $normalizedCode,
+                false,
+                'Test alert failed with an unexpected error: ' . $exception->getMessage(),
+                null,
+                DeliveryResult::EVENT_TEST_ALERT
+            );
+        }
+
+        $this->logger->info(
+            sprintf(
+                '[LockSonar] Test alert channel=%s success=%s http_status=%s',
+                $normalizedCode,
+                $result->isSuccess() ? 'true' : 'false',
+                $result->getHttpStatus() !== null ? (string) $result->getHttpStatus() : 'n/a'
+            )
+        );
+
+        return $result;
+    }
+}
