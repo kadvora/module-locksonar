@@ -115,6 +115,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
         </article>
 
         <!-- KPI 4: Posture Summary & Manual Scan -->
+        <?php $postureAttention = (int) ($kpi['posture_fail'] + $kpi['posture_warn']); ?>
         <article class="ls-kpi-card ls-kpi-actions-card">
             <div class="ls-kpi-head">
                 <span class="ls-kpi-label"><?= $escaper->escapeHtml(__('Posture & On-Demand Scan')) ?></span>
@@ -122,12 +123,15 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                     <?= $escaper->escapeHtml(__('PCI %1/%2', $kpi['posture_pass'], $kpi['posture_total'])) ?>
                 </span>
             </div>
-            <div class="ls-kpi-meta">
-                <?php if ($kpi['posture_fail'] > 0): ?>
-                    <span><?= $escaper->escapeHtml(__('%1 control(s) need attention', $kpi['posture_fail'] + $kpi['posture_warn'])) ?></span>
-                <?php else: ?>
-                    <span><?= $escaper->escapeHtml(__('All defensive posture checks passed')) ?></span>
-                <?php endif; ?>
+            <div class="ls-kpi-metric">
+                <span class="ls-kpi-number"><?= (int) $kpi['posture_pass'] ?> / <?= (int) $kpi['posture_total'] ?></span>
+                <span class="ls-kpi-unit">
+                    <?php if ($postureAttention > 0): ?>
+                        <?= $escaper->escapeHtml(__('%1 need attention', $postureAttention)) ?>
+                    <?php else: ?>
+                        <?= $escaper->escapeHtml(__('Posture controls passed')) ?>
+                    <?php endif; ?>
+                </span>
             </div>
             <div class="ls-quick-action-buttons">
                 <?php if ($viewModel->canRunScan()): ?>
@@ -273,7 +277,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                id="ls-findings-search"
                                class="ls-search-input"
                                data-role="ls-search"
-                               placeholder="<?= $escaper->escapeHtmlAttr(__('Search advisory, CVE, or package...')) ?>"
+                               placeholder="<?= $escaper->escapeHtmlAttr(__('Search CVE, advisory, package…')) ?>"
                                autocomplete="off"
                                spellcheck="false">
                         <button type="button"
@@ -293,7 +297,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                 <table class="ls-table" data-role="ls-findings-table">
                     <thead>
                         <tr>
-                            <th class="ls-col-seq" aria-sort="none">
+                            <th scope="col" class="ls-col-seq" aria-sort="none">
                                 <button type="button"
                                         class="ls-sort-btn"
                                         data-role="ls-sort"
@@ -304,7 +308,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                     <span class="ls-sort-indicator" aria-hidden="true"></span>
                                 </button>
                             </th>
-                            <th class="ls-col-advisory" aria-sort="descending">
+                            <th scope="col" class="ls-col-advisory" aria-sort="descending">
                                 <button type="button"
                                         class="ls-sort-btn is-sorted is-desc"
                                         data-role="ls-sort"
@@ -315,7 +319,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                     <span class="ls-sort-indicator" aria-hidden="true"></span>
                                 </button>
                             </th>
-                            <th class="ls-col-signals" aria-sort="none">
+                            <th scope="col" class="ls-col-signals" aria-sort="none">
                                 <button type="button"
                                         class="ls-sort-btn"
                                         data-role="ls-sort"
@@ -326,7 +330,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                     <span class="ls-sort-indicator" aria-hidden="true"></span>
                                 </button>
                             </th>
-                            <th class="ls-col-days" aria-sort="none">
+                            <th scope="col" class="ls-col-days" aria-sort="none">
                                 <button type="button"
                                         class="ls-sort-btn"
                                         data-role="ls-sort"
@@ -337,7 +341,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                     <span class="ls-sort-indicator" aria-hidden="true"></span>
                                 </button>
                             </th>
-                            <th class="ls-col-details"><?= $escaper->escapeHtml(__('Layered Mitigations & Checklist')) ?></th>
+                            <th scope="col" class="ls-col-details"><?= $escaper->escapeHtml(__('Layered Mitigations & Checklist')) ?></th>
                         </tr>
                     </thead>
                     <tbody data-role="ls-findings-tbody">

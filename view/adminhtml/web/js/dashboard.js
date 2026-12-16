@@ -398,7 +398,7 @@ define(['jquery'], function ($) {
                 dismissToast();
             }
 
-            setScanButtonState($button, true, 'Scanning...');
+            setScanButtonState($button, true, 'Scanning…');
             $contentWrap.addClass('is-scanning').attr('aria-busy', 'true');
 
             $.ajax({
@@ -470,7 +470,7 @@ define(['jquery'], function ($) {
 
         function handleCopyBrief(url, label, $button) {
             var originalLabel = $button.text();
-            $button.prop('disabled', true).text('Preparing...');
+            $button.prop('disabled', true).text('Preparing…');
 
             $.ajax({
                 url: url,

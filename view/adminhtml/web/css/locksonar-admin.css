@@ -3,11 +3,12 @@
 .locksonar-dashboard {
     --ls-ink: #0f172a;
     --ls-ink-secondary: #334155;
-    --ls-muted: #64748b;
+    --ls-muted: #475569;
     --ls-surface: #ffffff;
     --ls-surface-alt: #f8fafc;
     --ls-border: #e2e8f0;
     --ls-border-strong: #cbd5e1;
+    --ls-control-border: #758599;
     --ls-fail: #b91c1c;
     --ls-fail-bg: #fef2f2;
     --ls-fail-border: #fecaca;
@@ -60,6 +61,7 @@
     font-size: 13px;
     font-weight: 800;
     letter-spacing: 0.08em;
+    text-transform: uppercase;
     color: #ffffff;
 }
 
@@ -188,10 +190,10 @@
 .locksonar-dashboard button.ls-toast-close {
     appearance: none;
     flex-shrink: 0;
-    width: 24px;
-    height: 24px;
+    width: 28px;
+    height: 28px;
     padding: 0;
-    margin: -2px -2px 0 0;
+    margin: -4px -4px 0 0;
     min-height: 0;
     border: 0;
     border-radius: 4px;
@@ -211,6 +213,21 @@
 .locksonar-dashboard button.ls-toast-close:hover {
     background: rgba(148, 163, 184, 0.18);
     color: #ffffff;
+}
+
+/* Keyboard Focus Rings (overrides Magento Admin global :focus { outline: 0 }) */
+.locksonar-dashboard a:focus-visible,
+.locksonar-dashboard button:focus-visible,
+.locksonar-dashboard summary:focus-visible,
+button.ls-test-alert-btn:focus-visible {
+    outline: 2px solid #0284c7;
+    outline-offset: 2px;
+}
+
+.locksonar-dashboard .ls-topbar .ls-btn-ghost:focus-visible,
+.locksonar-dashboard .ls-toast button.ls-toast-close:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
 }
 
 .ls-toast-progress {
@@ -330,12 +347,12 @@
 .ls-btn-secondary {
     background: var(--ls-surface);
     color: var(--ls-ink);
-    border-color: var(--ls-border-strong);
+    border-color: var(--ls-control-border);
 }
 
 .ls-btn-secondary:hover:not(:disabled) {
     background: var(--ls-surface-alt);
-    border-color: #94a3b8;
+    border-color: #475569;
     color: var(--ls-ink);
 }
 
@@ -354,11 +371,12 @@
 .ls-btn-ghost {
     background: transparent;
     color: #e2e8f0;
-    border-color: #475569;
+    border-color: #7c8fa6;
 }
 
 .ls-btn-ghost:hover {
     background: #1e293b;
+    border-color: #94a3b8;
     color: #ffffff;
     text-decoration: none;
 }
@@ -402,8 +420,8 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    gap: 6px;
+    flex-wrap: nowrap;
 }
 
 .ls-kpi-label {
@@ -411,12 +429,15 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
+    line-height: 1.3;
     color: var(--ls-muted);
+    min-width: 0;
 }
 
 .ls-kpi-metric {
     display: flex;
     align-items: baseline;
+    flex-wrap: wrap;
     gap: 8px;
 }
 
@@ -425,6 +446,7 @@
     font-weight: 800;
     line-height: 1.1;
     color: var(--ls-ink);
+    white-space: nowrap;
 }
 
 .ls-kpi-unit {
@@ -457,7 +479,12 @@
 .ls-badge-group {
     display: inline-flex;
     gap: 4px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+}
+
+.ls-kpi-head > .ls-badge {
+    flex-shrink: 0;
 }
 
 /* Badges */
@@ -466,7 +493,7 @@
     align-items: center;
     padding: 2px 7px;
     border-radius: 4px;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 800;
     letter-spacing: 0.04em;
     text-transform: uppercase;
@@ -679,8 +706,8 @@
     position: relative;
     display: flex;
     align-items: center;
-    flex: 1 1 240px;
-    min-width: 210px;
+    flex: 1 1 260px;
+    min-width: 245px;
     max-width: 340px;
 }
 
@@ -701,7 +728,7 @@
     height: 34px;
     padding: 6px 32px 6px 32px;
     margin: 0;
-    border: 1px solid var(--ls-border-strong);
+    border: 1px solid var(--ls-control-border);
     border-radius: 7px;
     background: var(--ls-surface);
     color: var(--ls-ink);
@@ -713,16 +740,24 @@
 }
 
 .locksonar-dashboard input.ls-search-input::placeholder {
-    color: #94a3b8;
+    color: #526071;
+    opacity: 1;
     font-weight: 400;
 }
 
 .locksonar-dashboard input.ls-search-input:hover {
-    border-color: #94a3b8;
+    border-color: #475569;
 }
 
 .locksonar-dashboard input.ls-search-input:focus {
     outline: none;
+    border-color: #0284c7;
+    box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.16);
+}
+
+.locksonar-dashboard input.ls-search-input:focus-visible {
+    outline: 2px solid #0284c7;
+    outline-offset: 1px;
     border-color: #0284c7;
     box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.16);
 }
@@ -943,27 +978,27 @@
 }
 
 .ls-sort-indicator::before {
-    border-bottom: 4px solid #cbd5e1;
+    border-bottom: 4px solid #64748b;
 }
 
 .ls-sort-indicator::after {
-    border-top: 4px solid #cbd5e1;
+    border-top: 4px solid #64748b;
 }
 
 .locksonar-dashboard button.ls-sort-btn:hover .ls-sort-indicator::before {
-    border-bottom-color: #94a3b8;
+    border-bottom-color: #334155;
 }
 
 .locksonar-dashboard button.ls-sort-btn:hover .ls-sort-indicator::after {
-    border-top-color: #94a3b8;
+    border-top-color: #334155;
 }
 
 .locksonar-dashboard button.ls-sort-btn.is-sorted.is-asc .ls-sort-indicator::before {
-    border-bottom-color: #0284c7;
+    border-bottom-color: #0369a1;
 }
 
 .locksonar-dashboard button.ls-sort-btn.is-sorted.is-desc .ls-sort-indicator::after {
-    border-top-color: #0284c7;
+    border-top-color: #0369a1;
 }
 
 .ls-table td {
@@ -971,6 +1006,7 @@
     vertical-align: top;
     border-bottom: 1px solid #edf2f7;
     background: #ffffff;
+    color: var(--ls-ink);
 }
 
 .ls-table tbody tr:last-child td {
@@ -1042,7 +1078,7 @@
     background: var(--ls-warn-bg);
     border: 1px solid var(--ls-warn-border);
     color: var(--ls-warn);
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.02em;
     white-space: nowrap;
@@ -1145,7 +1181,7 @@
 }
 
 .ls-source-label {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--ls-muted);
 }
 
@@ -1163,19 +1199,19 @@
 }
 
 .ls-small {
-    font-size: 11px;
+    font-size: 12px;
 }
 
 /* Native HTML Progressive Disclosure (<details>) */
 .ls-details {
-    border: 1px solid var(--ls-border);
+    border: 1px solid var(--ls-control-border);
     border-radius: 6px;
     background: var(--ls-surface);
     transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
 .ls-details:hover {
-    border-color: var(--ls-border-strong);
+    border-color: #475569;
 }
 
 .ls-details summary {
@@ -1184,6 +1220,7 @@
     justify-content: space-between;
     gap: 8px;
     padding: 8px 12px;
+    border-radius: 5px;
     font-weight: 600;
     font-size: 12px;
     color: #0369a1;
@@ -1265,7 +1302,7 @@
     border-radius: 3px;
     background: #1e293b;
     color: #ffffff;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 700;
     white-space: nowrap;
     margin-top: 2px;

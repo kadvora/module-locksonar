@@ -19,7 +19,7 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
     <header class="ls-topbar">
         <div class="ls-topbar-title">
             <div class="ls-brand-row">
-                <span class="ls-eyebrow">LOCKSONAR SECURITY MONITOR</span>
+                <span class="ls-eyebrow"><?= $escaper->escapeHtml(__('Passive Security Posture Overview')) ?></span>
                 <span class="ls-chip ls-chip-readonly">PASSIVE READ-ONLY</span>
                 <span class="ls-chip ls-chip-neutral"><?= $escaper->escapeHtml($storeLabel) ?></span>
             </div>

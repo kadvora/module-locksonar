@@ -94,11 +94,12 @@ final class ExecutiveReportGenerator
 
         $platformSummary = sprintf(
             '%s %s (Branch %s · PHP %s)',
-            $env->getDistribution(),
+            $this->formatDistributionLabel($env->getDistribution()),
             $env->getBaseVersion() !== '' ? $env->getBaseVersion() : 'unknown',
             $env->getBranch() !== '' ? $env->getBranch() : 'unknown',
             $env->getPhpVersion()
         );
+        $assessmentUtc = $this->formatUtcDateTime($snapshot->getScannedAt());
 
         return '<!DOCTYPE html>' . "\n"
             . '<html lang="en">' . "\n"
@@ -118,48 +119,50 @@ final class ExecutiveReportGenerator
             . '        <p class="subtitle">' . $this->e($label) . ' · ' . $this->e($platformSummary) . '</p>' . "\n"
             . '      </div>' . "\n"
             . '      <div class="header-meta">' . "\n"
-            . '        <div class="meta-row"><span>Assessment UTC</span><strong>' . $this->e($snapshot->getScannedAt()) . '</strong></div>' . "\n"
-            . '        <div class="meta-row"><span>Threat Feed</span><strong>' . $this->e($feed->getFeedId() !== '' ? $feed->getFeedId() : 'n/a') . ' #' . $feed->getSequenceNumber() . '</strong></div>' . "\n"
-            . '        <div class="meta-row"><span>Cryptographic Proof</span><span class="badge ' . $sigBadgeClass . '">' . $sigBadgeText . '</span> <span class="badge ' . $freshBadgeClass . '">' . $freshBadgeText . '</span></div>' . "\n"
+            . '        <div class="meta-row"><span>Assessment UTC</span><strong class="nowrap">' . $this->e($assessmentUtc) . '</strong></div>' . "\n"
+            . '        <div class="meta-row"><span>Threat Feed</span><strong class="nowrap">' . $this->e($feed->getFeedId() !== '' ? $feed->getFeedId() : 'n/a') . ' #' . $feed->getSequenceNumber() . '</strong></div>' . "\n"
+            . '        <div class="meta-row"><span>Cryptographic Proof</span><span class="badge-group"><span class="badge ' . $sigBadgeClass . '">' . $sigBadgeText . '</span> <span class="badge ' . $freshBadgeClass . '">' . $freshBadgeText . '</span></span></div>' . "\n"
             . '      </div>' . "\n"
             . '    </header>' . "\n"
-            . '    <section class="status-banner status-' . $statusMeta['tone'] . '">' . "\n"
-            . '      <div class="status-pill">' . $statusMeta['label'] . '</div>' . "\n"
-            . '      <p>' . $this->e($statusMeta['summary']) . '</p>' . "\n"
-            . '    </section>' . "\n"
-            . '    <section class="kpi-grid">' . "\n"
-            . '      <article class="kpi-card">' . "\n"
-            . '        <span class="kpi-label">Active Exposures</span>' . "\n"
-            . '        <strong class="kpi-value ' . ($activeExposures > 0 ? 'tone-fail' : 'tone-pass') . '">' . $activeExposures . '</strong>' . "\n"
-            . '        <span class="kpi-foot">' . $criticalActive . ' critical · ' . $activelyExploited . ' exploited / KEV</span>' . "\n"
-            . '      </article>' . "\n"
-            . '      <article class="kpi-card">' . "\n"
-            . '        <span class="kpi-label">Mitigated by Architecture</span>' . "\n"
-            . '        <strong class="kpi-value tone-info">' . $mitigatedDisabled . '</strong>' . "\n"
-            . '        <span class="kpi-foot">Affected modules disabled in deployment</span>' . "\n"
-            . '      </article>' . "\n"
-            . '      <article class="kpi-card">' . "\n"
-            . '        <span class="kpi-label">PCI-DSS 4.0 Posture</span>' . "\n"
-            . '        <strong class="kpi-value ' . ($postureFail > 0 ? 'tone-fail' : ($postureWarn > 0 ? 'tone-warn' : 'tone-pass')) . '">' . $posturePass . '/' . count($postureResults) . '</strong>' . "\n"
-            . '        <span class="kpi-foot">' . $postureFail . ' fail · ' . $postureWarn . ' warn</span>' . "\n"
-            . '      </article>' . "\n"
-            . '      <article class="kpi-card">' . "\n"
-            . '        <span class="kpi-label">Feed Integrity</span>' . "\n"
-            . '        <strong class="kpi-value ' . ($feed->isSignatureValid() && !$feed->isStale() ? 'tone-pass' : 'tone-warn') . '">' . ($feed->isSignatureValid() ? 'Valid' : 'Check') . '</strong>' . "\n"
-            . '        <span class="kpi-foot">Ed25519 · Anti-rollback seq #' . $feed->getSequenceNumber() . '</span>' . "\n"
-            . '      </article>' . "\n"
-            . '    </section>' . "\n"
+            . '    <main>' . "\n"
+            . '      <section class="status-banner status-' . $statusMeta['tone'] . '">' . "\n"
+            . '        <div class="status-pill">' . $statusMeta['label'] . '</div>' . "\n"
+            . '        <p>' . $this->e($statusMeta['summary']) . '</p>' . "\n"
+            . '      </section>' . "\n"
+            . '      <section class="kpi-grid">' . "\n"
+            . '        <article class="kpi-card">' . "\n"
+            . '          <span class="kpi-label">Active Exposures</span>' . "\n"
+            . '          <strong class="kpi-value ' . ($activeExposures > 0 ? 'tone-fail' : 'tone-pass') . '">' . $activeExposures . '</strong>' . "\n"
+            . '          <span class="kpi-foot">' . $criticalActive . ' critical · ' . $activelyExploited . ' exploited / KEV</span>' . "\n"
+            . '        </article>' . "\n"
+            . '        <article class="kpi-card">' . "\n"
+            . '          <span class="kpi-label">Mitigated by Architecture</span>' . "\n"
+            . '          <strong class="kpi-value tone-info">' . $mitigatedDisabled . '</strong>' . "\n"
+            . '          <span class="kpi-foot">Affected modules disabled in deployment</span>' . "\n"
+            . '        </article>' . "\n"
+            . '        <article class="kpi-card">' . "\n"
+            . '          <span class="kpi-label">PCI-DSS 4.0 Posture</span>' . "\n"
+            . '          <strong class="kpi-value ' . ($postureFail > 0 ? 'tone-fail' : ($postureWarn > 0 ? 'tone-warn' : 'tone-pass')) . '">' . $posturePass . '/' . count($postureResults) . '</strong>' . "\n"
+            . '          <span class="kpi-foot">' . $postureFail . ' fail · ' . $postureWarn . ' warn</span>' . "\n"
+            . '        </article>' . "\n"
+            . '        <article class="kpi-card">' . "\n"
+            . '          <span class="kpi-label">Feed Integrity</span>' . "\n"
+            . '          <strong class="kpi-value ' . ($feed->isSignatureValid() && !$feed->isStale() ? 'tone-pass' : 'tone-warn') . '">' . ($feed->isSignatureValid() ? 'Valid' : 'Check') . '</strong>' . "\n"
+            . '          <span class="kpi-foot">Ed25519 · Anti-rollback seq #' . $feed->getSequenceNumber() . '</span>' . "\n"
+            . '        </article>' . "\n"
+            . '      </section>' . "\n"
             . $warningsHtml
-            . '    <section class="report-section">' . "\n"
-            . '      <h2>1. Vulnerability &amp; Patch Exposure Overview</h2>' . "\n"
-            . '      <p class="section-intro">Prioritized list of applicable core platform advisories, isolated security patches, and third-party extension exposures detected via read-only inspection.</p>' . "\n"
+            . '      <section class="report-section">' . "\n"
+            . '        <h2>1. Vulnerability &amp; Patch Exposure Overview</h2>' . "\n"
+            . '        <p class="section-intro">Prioritized list of applicable core platform advisories, isolated security patches, and third-party extension exposures detected via read-only inspection.</p>' . "\n"
             . $findingsRowsHtml
-            . '    </section>' . "\n"
-            . '    <section class="report-section">' . "\n"
-            . '      <h2>2. Defensive Posture Compliance (PCI-DSS 4.0)</h2>' . "\n"
-            . '      <p class="section-intro">Configuration hygiene and compensating controls assessed passively without reading secrets or mutating application state.</p>' . "\n"
+            . '      </section>' . "\n"
+            . '      <section class="report-section">' . "\n"
+            . '        <h2>2. Defensive Posture Compliance (PCI-DSS 4.0)</h2>' . "\n"
+            . '        <p class="section-intro">Configuration hygiene and compensating controls assessed passively without reading secrets or mutating application state.</p>' . "\n"
             . $postureRowsHtml
-            . '    </section>' . "\n"
+            . '      </section>' . "\n"
+            . '    </main>' . "\n"
             . '    <footer class="report-footer">' . "\n"
             . '      <p><strong>Audit Scope &amp; Privacy Guarantee:</strong> Generated by LockSonar in strict read-only mode. No environment secrets, credentials, payment data, or internal server filesystem paths are included in this document. Remediation must follow your approved engineering release process.</p>' . "\n"
             . '      <p class="print-hint">Use your browser\'s Print dialog (Ctrl+P / Cmd+P) and choose "Save as PDF" for archival or client delivery.</p>' . "\n"
@@ -206,7 +209,14 @@ final class ExecutiveReportGenerator
                 $flags[] = '<span class="badge badge-neutral">THIRD-PARTY</span>';
             }
 
-            $cves = $finding->getCves() !== [] ? implode(', ', $finding->getCves()) : '—';
+            $cveHtml = '<div class="muted">—</div>';
+            if ($finding->getCves() !== []) {
+                $cveTokens = [];
+                foreach ($finding->getCves() as $cve) {
+                    $cveTokens[] = '<span class="cve-token">' . $this->e($this->sanitizeDynamicText($cve)) . '</span>';
+                }
+                $cveHtml = '<div class="cve-list">' . implode(' ', $cveTokens) . '</div>';
+            }
             $exposure = $finding->getExposureDays() !== null
                 ? sprintf('%d day(s)', $finding->getExposureDays())
                 : '—';
@@ -219,33 +229,35 @@ final class ExecutiveReportGenerator
                         ? 'Coordinate vendor release upgrade to ' . $finding->getFixedVersion()
                         : 'Coordinate remediation per official vendor bulletin.'));
 
-            $rows[] = '          <tr>' . "\n"
-                . '            <td><strong>' . $this->e($this->sanitizeDynamicText($finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId())) . '</strong><br><span class="muted">' . $this->e($this->sanitizeDynamicText($cves)) . '</span></td>' . "\n"
-                . '            <td><div>' . $this->e($this->sanitizeDynamicText($finding->getTitle())) . '</div>'
+            $rows[] = '            <tr>' . "\n"
+                . '              <td class="advisory-cell"><strong class="advisory-id">' . $this->e($this->sanitizeDynamicText($finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId())) . '</strong>' . $cveHtml . '</td>' . "\n"
+                . '              <td><div>' . $this->e($this->sanitizeDynamicText($finding->getTitle())) . '</div>'
                 . ($flags !== [] ? '<div class="flag-row">' . implode(' ', $flags) . '</div>' : '')
                 . '</td>' . "\n"
-                . '            <td><span class="badge ' . $severityClass . '">' . $this->e($finding->getSeverity()) . '</span></td>' . "\n"
-                . '            <td><span class="badge ' . $statusClass . '">' . $this->e($this->formatStatusLabel($finding->getStatus())) . '</span></td>' . "\n"
-                . '            <td>' . $this->e($exposure) . '</td>' . "\n"
-                . '            <td>' . $this->e($this->sanitizeDynamicText($remediationNote)) . '</td>' . "\n"
-                . '          </tr>';
+                . '              <td class="nowrap"><span class="badge ' . $severityClass . '">' . $this->e($finding->getSeverity()) . '</span></td>' . "\n"
+                . '              <td class="nowrap"><span class="badge ' . $statusClass . '">' . $this->e($this->formatStatusLabel($finding->getStatus())) . '</span></td>' . "\n"
+                . '              <td class="nowrap">' . $this->e($exposure) . '</td>' . "\n"
+                . '              <td>' . $this->e($this->sanitizeDynamicText($remediationNote)) . '</td>' . "\n"
+                . '            </tr>';
         }
 
-        return '      <table class="data-table">' . "\n"
-            . '        <thead>' . "\n"
-            . '          <tr>' . "\n"
-            . '            <th>Advisory / CVE</th>' . "\n"
-            . '            <th>Description &amp; Risk Signals</th>' . "\n"
-            . '            <th>Severity</th>' . "\n"
-            . '            <th>Status</th>' . "\n"
-            . '            <th>Exposure</th>' . "\n"
-            . '            <th>Guidance</th>' . "\n"
-            . '          </tr>' . "\n"
-            . '        </thead>' . "\n"
-            . '        <tbody>' . "\n"
+        return '        <div class="table-wrap">' . "\n"
+            . '          <table class="data-table">' . "\n"
+            . '            <thead>' . "\n"
+            . '              <tr>' . "\n"
+            . '                <th scope="col">Advisory / CVE</th>' . "\n"
+            . '                <th scope="col">Description &amp; Risk Signals</th>' . "\n"
+            . '                <th scope="col">Severity</th>' . "\n"
+            . '                <th scope="col">Status</th>' . "\n"
+            . '                <th scope="col">Exposure</th>' . "\n"
+            . '                <th scope="col">Guidance</th>' . "\n"
+            . '              </tr>' . "\n"
+            . '            </thead>' . "\n"
+            . '            <tbody>' . "\n"
             . implode("\n", $rows) . "\n"
-            . '        </tbody>' . "\n"
-            . '      </table>' . "\n";
+            . '            </tbody>' . "\n"
+            . '          </table>' . "\n"
+            . '        </div>' . "\n";
     }
 
     /**
@@ -265,27 +277,29 @@ final class ExecutiveReportGenerator
                 default => 'badge-warn',
             };
 
-            $rows[] = '          <tr>' . "\n"
-                . '            <td><strong>' . $this->e($this->sanitizeDynamicText($result->getTitle())) . '</strong><br><span class="muted">' . $this->e($this->sanitizeDynamicText($result->getPciReference())) . '</span></td>' . "\n"
-                . '            <td><span class="badge ' . $badgeClass . '">' . $this->e($result->getStatus()) . '</span></td>' . "\n"
-                . '            <td>' . $this->e($this->sanitizeDynamicText($result->getSummary())) . '</td>' . "\n"
-                . '            <td>' . $this->e($this->sanitizeDynamicText($result->getRemediation())) . '</td>' . "\n"
-                . '          </tr>';
+            $rows[] = '            <tr>' . "\n"
+                . '              <td><strong>' . $this->e($this->sanitizeDynamicText($result->getTitle())) . '</strong><br><span class="muted">' . $this->e($this->sanitizeDynamicText($result->getPciReference())) . '</span></td>' . "\n"
+                . '              <td class="nowrap"><span class="badge ' . $badgeClass . '">' . $this->e($result->getStatus()) . '</span></td>' . "\n"
+                . '              <td>' . $this->e($this->sanitizeDynamicText($result->getSummary())) . '</td>' . "\n"
+                . '              <td>' . $this->e($this->sanitizeDynamicText($result->getRemediation())) . '</td>' . "\n"
+                . '            </tr>';
         }
 
-        return '      <table class="data-table">' . "\n"
-            . '        <thead>' . "\n"
-            . '          <tr>' . "\n"
-            . '            <th>Control &amp; PCI-DSS Reference</th>' . "\n"
-            . '            <th>Result</th>' . "\n"
-            . '            <th>Observed State</th>' . "\n"
-            . '            <th>Recommended Action</th>' . "\n"
-            . '          </tr>' . "\n"
-            . '        </thead>' . "\n"
-            . '        <tbody>' . "\n"
+        return '        <div class="table-wrap">' . "\n"
+            . '          <table class="data-table">' . "\n"
+            . '            <thead>' . "\n"
+            . '              <tr>' . "\n"
+            . '                <th scope="col">Control &amp; PCI-DSS Reference</th>' . "\n"
+            . '                <th scope="col">Result</th>' . "\n"
+            . '                <th scope="col">Observed State</th>' . "\n"
+            . '                <th scope="col">Recommended Action</th>' . "\n"
+            . '              </tr>' . "\n"
+            . '            </thead>' . "\n"
+            . '            <tbody>' . "\n"
             . implode("\n", $rows) . "\n"
-            . '        </tbody>' . "\n"
-            . '      </table>' . "\n";
+            . '            </tbody>' . "\n"
+            . '          </table>' . "\n"
+            . '        </div>' . "\n";
     }
 
     /**
@@ -308,6 +322,31 @@ final class ExecutiveReportGenerator
             . implode("\n", $items) . "\n"
             . '      </ul>' . "\n"
             . '    </section>' . "\n";
+    }
+
+    private function formatDistributionLabel(string $distribution): string
+    {
+        return match (strtolower(trim($distribution))) {
+            'magento-open-source', 'open_source' => 'Magento Open Source',
+            'mage-os', 'mage_os' => 'Mage-OS',
+            'adobe-commerce', 'adobe_commerce', 'adobe-commerce-cloud', 'adobe_commerce_cloud' => 'Adobe Commerce',
+            default => 'Magento Platform',
+        };
+    }
+
+    private function formatUtcDateTime(string $isoTimestamp): string
+    {
+        $trimmed = trim($isoTimestamp);
+        if ($trimmed === '') {
+            return 'n/a';
+        }
+
+        try {
+            $dt = new \DateTimeImmutable($trimmed);
+            return $dt->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i') . ' UTC';
+        } catch (\Throwable) {
+            return $trimmed;
+        }
     }
 
     private function formatStatusLabel(string $status): string
@@ -374,6 +413,7 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-size: 13px;
   line-height: 1.5;
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
   background: #f1f5f9;
 }
@@ -505,6 +545,10 @@ h2 {
 .warning-box ul { margin: 6px 0 0 18px; padding: 0; }
 .report-section { margin-top: 24px; }
 .section-intro { margin: 0 0 12px 0; color: var(--ink-muted); }
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
 .data-table {
   width: 100%;
   border-collapse: collapse;
@@ -523,15 +567,22 @@ h2 {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 .data-table tr { break-inside: avoid; }
+.nowrap { white-space: nowrap; }
+.badge-group { display: inline-flex; flex-wrap: nowrap; gap: 4px; }
+.advisory-cell { white-space: nowrap; }
+.advisory-id { display: inline-block; white-space: nowrap; }
+.cve-list { display: flex; flex-wrap: wrap; gap: 2px 6px; margin-top: 2px; max-width: 190px; white-space: normal; }
+.cve-token { color: var(--ink-muted); font-size: 11px; white-space: nowrap; }
 .muted { color: var(--ink-muted); font-size: 11px; }
 .flag-row { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
 .badge {
   display: inline-block;
   padding: 2px 7px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -564,6 +615,7 @@ h2 {
 @media print {
   body { background: #ffffff; padding: 0; font-size: 11px; }
   .report-shell { border: none; border-radius: 0; padding: 0; max-width: none; }
+  .table-wrap { overflow: visible; }
   .print-hint { display: none; }
   .data-table th { background: #1e293b !important; color: #ffffff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .badge, .status-banner, .status-pill, .kpi-card { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
