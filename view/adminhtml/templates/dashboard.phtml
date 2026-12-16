@@ -216,9 +216,11 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
             <div class="ls-panel-header">
                 <div>
                     <h2><?= $escaper->escapeHtml(__('Prioritized Vulnerabilities & Isolated Patches')) ?></h2>
-                    <p><?= $escaper->escapeHtml(__('Ordered chronologically by patch chain sequence and severity. Inspect each row for verified layered mitigations, workarounds to avoid, and post-patch hygiene checklists.')) ?></p>
+                    <p><?= $escaper->escapeHtml(__('Sorted by real risk priority by default (active exposure, active exploitation, severity & CVSS). Click any column header to re-sort, including chronological patch chain order.')) ?></p>
                 </div>
-                <span class="ls-count-pill"><?= $escaper->escapeHtml(__('%1 finding(s)', count($findings))) ?></span>
+                <span class="ls-count-pill" data-role="ls-findings-count" data-total="<?= (int) count($findings) ?>">
+                    <?= $escaper->escapeHtml(__('%1 finding(s)', count($findings))) ?>
+                </span>
             </div>
 
             <?php if ($findings === []): ?>
@@ -227,18 +229,96 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
                     <p><?= $escaper->escapeHtml(__('All tracked core advisories, isolated security patches, and third-party extension advisories match a protected state for this snapshot.')) ?></p>
                 </div>
             <?php else: ?>
+                <div class="ls-table-toolbar" role="toolbar" aria-label="<?= $escaper->escapeHtmlAttr(__('Filter findings')) ?>">
+                    <div class="ls-filter-group">
+                        <button type="button"
+                                class="ls-filter-btn is-active"
+                                data-role="ls-filter"
+                                data-filter="all"
+                                aria-pressed="true">
+                            <?= $escaper->escapeHtml(__('All (%1)', count($findings))) ?>
+                        </button>
+                        <button type="button"
+                                class="ls-filter-btn"
+                                data-role="ls-filter"
+                                data-filter="active"
+                                aria-pressed="false">
+                            <?= $escaper->escapeHtml(__('Active Exposure (%1)', $kpi['active_count'])) ?>
+                        </button>
+                        <button type="button"
+                                class="ls-filter-btn"
+                                data-role="ls-filter"
+                                data-filter="critical"
+                                aria-pressed="false">
+                            <?= $escaper->escapeHtml(__('Critical / Exploited (%1)', max($kpi['critical_count'], $kpi['exploited_count']))) ?>
+                        </button>
+                        <button type="button"
+                                class="ls-filter-btn"
+                                data-role="ls-filter"
+                                data-filter="mitigated"
+                                aria-pressed="false">
+                            <?= $escaper->escapeHtml(__('Mitigated (%1)', $kpi['mitigated_count'])) ?>
+                        </button>
+                    </div>
+                    <div class="ls-sort-hint">
+                        <span><?= $escaper->escapeHtml(__('Active sort:')) ?></span>
+                        <strong data-role="ls-sort-label"><?= $escaper->escapeHtml(__('Risk Priority (Highest first)')) ?></strong>
+                    </div>
+                </div>
+
                 <div class="ls-table-wrap">
-                    <table class="ls-table">
+                    <table class="ls-table" data-role="ls-findings-table">
                         <thead>
                             <tr>
-                                <th class="ls-col-seq"><?= $escaper->escapeHtml(__('Order')) ?></th>
-                                <th class="ls-col-advisory"><?= $escaper->escapeHtml(__('Advisory & Identifiers')) ?></th>
-                                <th class="ls-col-signals"><?= $escaper->escapeHtml(__('Status & Risk Signals')) ?></th>
-                                <th class="ls-col-days"><?= $escaper->escapeHtml(__('Exposure Days')) ?></th>
+                                <th class="ls-col-seq" aria-sort="none">
+                                    <button type="button"
+                                            class="ls-sort-btn"
+                                            data-role="ls-sort"
+                                            data-sort-key="seq"
+                                            data-default-dir="asc"
+                                            data-label="<?= $escaper->escapeHtmlAttr(__('Patch Order')) ?>">
+                                        <span><?= $escaper->escapeHtml(__('Patch Order')) ?></span>
+                                        <span class="ls-sort-indicator" aria-hidden="true"></span>
+                                    </button>
+                                </th>
+                                <th class="ls-col-advisory" aria-sort="descending">
+                                    <button type="button"
+                                            class="ls-sort-btn is-sorted is-desc"
+                                            data-role="ls-sort"
+                                            data-sort-key="priority"
+                                            data-default-dir="desc"
+                                            data-label="<?= $escaper->escapeHtmlAttr(__('Risk Priority')) ?>">
+                                        <span><?= $escaper->escapeHtml(__('Advisory & Severity')) ?></span>
+                                        <span class="ls-sort-indicator" aria-hidden="true"></span>
+                                    </button>
+                                </th>
+                                <th class="ls-col-signals" aria-sort="none">
+                                    <button type="button"
+                                            class="ls-sort-btn"
+                                            data-role="ls-sort"
+                                            data-sort-key="status"
+                                            data-default-dir="asc"
+                                            data-label="<?= $escaper->escapeHtmlAttr(__('Exposure Status')) ?>">
+                                        <span><?= $escaper->escapeHtml(__('Status & Risk Signals')) ?></span>
+                                        <span class="ls-sort-indicator" aria-hidden="true"></span>
+                                    </button>
+                                </th>
+                                <th class="ls-col-days" aria-sort="none">
+                                    <button type="button"
+                                            class="ls-sort-btn"
+                                            data-role="ls-sort"
+                                            data-sort-key="exposure"
+                                            data-default-dir="desc"
+                                            data-label="<?= $escaper->escapeHtmlAttr(__('Exposure Days')) ?>">
+                                        <span><?= $escaper->escapeHtml(__('Exposure Days')) ?></span>
+                                        <span class="ls-sort-indicator" aria-hidden="true"></span>
+                                    </button>
+                                </th>
                                 <th class="ls-col-details"><?= $escaper->escapeHtml(__('Layered Mitigations & Checklist')) ?></th>
                             </tr>
                         </thead>
-                        <tbody>
+                        <tbody data-role="ls-findings-tbody">
+                            <?php $priorityRank = 1; ?>
                             <?php foreach ($findings as $finding): ?>
                                 <?php
                                 $severityTone = match (strtoupper($finding->getSeverity())) {
@@ -254,24 +334,55 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
                                 };
                                 $isMitigationOnly = strtoupper($finding->getRemediationStatus()) === 'MITIGATION_ONLY';
                                 $isThirdParty = $finding->getTargetType() !== 'core';
+                                $isActive = $finding->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE;
+                                $isCriticalOrExploited = $isActive
+                                    && ($finding->getSeverity() === Finding::SEVERITY_CRITICAL
+                                        || $finding->isActivelyExploited()
+                                        || $finding->isCisaKev());
+                                $isMitigated = $finding->getStatus() === Finding::STATUS_MITIGATED_BY_DISABLED_MODULE;
                                 $hasDetails = $finding->getMitigations() !== []
                                     || $finding->getIneffectiveWorkarounds() !== []
                                     || $finding->getPrerequisites() !== []
                                     || ($finding->isPostPatchHygieneRequired() && $finding->getPostPatchHygieneSteps() !== [])
                                     || $finding->getOfficialUrls() !== [];
+                                $seqSortValue = $finding->getSequenceOrder() > 0 ? $finding->getSequenceOrder() : 9999;
+                                $severityRank = $viewModel->getSeverityRank($finding->getSeverity());
+                                $statusRank = $viewModel->getStatusRank($finding->getStatus());
+                                $cvssValue = $finding->getCvssScore() !== null ? number_format($finding->getCvssScore(), 1, '.', '') : '-1';
+                                $exposureDaysValue = $finding->getExposureDays() !== null ? (int) $finding->getExposureDays() : -1;
+                                $advisorySortId = $finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId();
                                 ?>
-                                <tr class="<?= $finding->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE && $finding->getSeverity() === Finding::SEVERITY_CRITICAL ? 'ls-row-critical' : '' ?>">
+                                <tr class="<?= $isActive && $finding->getSeverity() === Finding::SEVERITY_CRITICAL ? 'ls-row-critical' : '' ?>"
+                                    data-role="ls-finding-row"
+                                    data-priority-rank="<?= (int) $priorityRank ?>"
+                                    data-seq-order="<?= (int) $seqSortValue ?>"
+                                    data-severity-rank="<?= (int) $severityRank ?>"
+                                    data-cvss="<?= $escaper->escapeHtmlAttr($cvssValue) ?>"
+                                    data-status-rank="<?= (int) $statusRank ?>"
+                                    data-exposure-days="<?= (int) $exposureDaysValue ?>"
+                                    data-advisory-id="<?= $escaper->escapeHtmlAttr($advisorySortId) ?>"
+                                    data-filter-active="<?= $isActive ? '1' : '0' ?>"
+                                    data-filter-critical="<?= $isCriticalOrExploited ? '1' : '0' ?>"
+                                    data-filter-mitigated="<?= $isMitigated ? '1' : '0' ?>">
                                     <td class="ls-col-seq">
-                                        <?php if ($finding->getSequenceOrder() > 0): ?>
-                                            <span class="ls-seq-pill">#<?= (int) $finding->getSequenceOrder() ?></span>
-                                        <?php elseif ($isMitigationOnly): ?>
-                                            <span class="ls-seq-pill ls-seq-pill-zeroday">0-DAY</span>
-                                        <?php elseif ($isThirdParty): ?>
-                                            <span class="ls-seq-pill ls-seq-pill-thirdparty">3RD</span>
-                                        <?php else: ?>
-                                            <span class="ls-muted">&mdash;</span>
-                                        <?php endif; ?>
+                                        <div class="ls-seq-stack">
+                                            <?php if ($finding->getSequenceOrder() > 0): ?>
+                                                <span class="ls-seq-pill">#<?= (int) $finding->getSequenceOrder() ?></span>
+                                                <?php if ($finding->getPrerequisites() !== []): ?>
+                                                    <span class="ls-prereq-hint" title="<?= $escaper->escapeHtmlAttr(implode(', ', $finding->getPrerequisites())) ?>">
+                                                        <?= $escaper->escapeHtml(__('Has prereq')) ?>
+                                                    </span>
+                                                <?php endif; ?>
+                                            <?php elseif ($isMitigationOnly): ?>
+                                                <span class="ls-seq-pill ls-seq-pill-zeroday">0-DAY</span>
+                                            <?php elseif ($isThirdParty): ?>
+                                                <span class="ls-seq-pill ls-seq-pill-thirdparty">3RD</span>
+                                            <?php else: ?>
+                                                <span class="ls-muted">&mdash;</span>
+                                            <?php endif; ?>
+                                        </div>
                                     </td>
+                                    <?php $priorityRank++; ?>
                                     <td class="ls-col-advisory">
                                         <div class="ls-advisory-head">
                                             <strong class="ls-advisory-id"><?= $escaper->escapeHtml($finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId()) ?></strong>
@@ -415,6 +526,11 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
+                            <tr data-role="ls-empty-filter-row" hidden="hidden">
+                                <td colspan="5" class="ls-empty-filter-cell">
+                                    <?= $escaper->escapeHtml(__('No findings match the selected filter.')) ?>
+                                </td>
+                            </tr>
                         </tbody>
                     </table>
                 </div>

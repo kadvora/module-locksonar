@@ -9,7 +9,7 @@
              sortOrder="55"
              parent="Magento_Backend::system"
              resource="Kadvora_LockSonar::root"/>
-        <add id="Kadvora_LockSonar::dashboard"
+        <add id="Kadvora_LockSonar::security_monitor"
              title="LockSonar"
              translate="title"
              module="Kadvora_LockSonar"

@@ -16,15 +16,6 @@ class DashboardViewModel implements ArgumentInterface
 {
     private const XML_PATH_STORE_LABEL = 'locksonar/general/store_label';
 
-    private const SEVERITY_ORDER = [
-        Finding::SEVERITY_CRITICAL => 1,
-        'HIGH' => 2,
-        Finding::SEVERITY_IMPORTANT => 3,
-        Finding::SEVERITY_MODERATE => 4,
-        'MEDIUM' => 4,
-        Finding::SEVERITY_LOW => 5,
-    ];
-
     private bool $snapshotLoaded = false;
     private ?ScanSnapshot $cachedSnapshot = null;
 
@@ -163,40 +154,77 @@ class DashboardViewModel implements ArgumentInterface
     }
 
     /**
+     * Returns findings ordered by real security priority (Active Exposure -> Exploited / KEV
+     * -> Severity -> CVSS -> Exposure Days -> Patch Chain Sequence).
+     *
      * @return list<Finding>
      */
     public function getOrderedFindings(ScanSnapshot $snapshot): array
     {
         $findings = $snapshot->getFindings();
-        usort($findings, static function (Finding $a, Finding $b): int {
-            $aActive = $a->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE ? 0 : 1;
-            $bActive = $b->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE ? 0 : 1;
-            if ($aActive !== $bActive) {
-                return $aActive <=> $bActive;
+        usort($findings, function (Finding $a, Finding $b): int {
+            $statusCmp = $this->getStatusRank($a->getStatus()) <=> $this->getStatusRank($b->getStatus());
+            if ($statusCmp !== 0) {
+                return $statusCmp;
             }
 
-            $aSeq = $a->getSequenceOrder();
-            $bSeq = $b->getSequenceOrder();
-            if ($aSeq > 0 && $bSeq > 0 && $aSeq !== $bSeq) {
+            $exploitedCmp = ((int) $b->isActivelyExploited()) <=> ((int) $a->isActivelyExploited());
+            if ($exploitedCmp !== 0) {
+                return $exploitedCmp;
+            }
+
+            $kevCmp = ((int) $b->isCisaKev()) <=> ((int) $a->isCisaKev());
+            if ($kevCmp !== 0) {
+                return $kevCmp;
+            }
+
+            $sevCmp = $this->getSeverityRank($b->getSeverity()) <=> $this->getSeverityRank($a->getSeverity());
+            if ($sevCmp !== 0) {
+                return $sevCmp;
+            }
+
+            $cvssCmp = ($b->getCvssScore() ?? -1.0) <=> ($a->getCvssScore() ?? -1.0);
+            if ($cvssCmp !== 0) {
+                return $cvssCmp;
+            }
+
+            $daysCmp = ($b->getExposureDays() ?? -1) <=> ($a->getExposureDays() ?? -1);
+            if ($daysCmp !== 0) {
+                return $daysCmp;
+            }
+
+            $aSeq = $a->getSequenceOrder() > 0 ? $a->getSequenceOrder() : PHP_INT_MAX;
+            $bSeq = $b->getSequenceOrder() > 0 ? $b->getSequenceOrder() : PHP_INT_MAX;
+            if ($aSeq !== $bSeq) {
                 return $aSeq <=> $bSeq;
-            }
-            if ($aSeq > 0 && $bSeq === 0) {
-                return -1;
-            }
-            if ($aSeq === 0 && $bSeq > 0) {
-                return 1;
-            }
-
-            $aSev = self::SEVERITY_ORDER[strtoupper($a->getSeverity())] ?? 99;
-            $bSev = self::SEVERITY_ORDER[strtoupper($b->getSeverity())] ?? 99;
-            if ($aSev !== $bSev) {
-                return $aSev <=> $bSev;
             }
 
             return strcmp($a->getAdvisoryId(), $b->getAdvisoryId());
         });
 
         return $findings;
+    }
+
+    public function getSeverityRank(string $severity): int
+    {
+        return match (strtoupper(trim($severity))) {
+            Finding::SEVERITY_CRITICAL => 5,
+            'HIGH' => 4,
+            Finding::SEVERITY_IMPORTANT => 3,
+            Finding::SEVERITY_MODERATE, 'MEDIUM' => 2,
+            Finding::SEVERITY_LOW => 1,
+            default => 0,
+        };
+    }
+
+    public function getStatusRank(string $status): int
+    {
+        return match ($status) {
+            Finding::STATUS_ACTIVE_EXPOSURE => 1,
+            Finding::STATUS_MITIGATED_BY_DISABLED_MODULE => 2,
+            Finding::STATUS_PATCHED => 3,
+            default => 4,
+        };
     }
 
     public function getFrontendConfigJson(): string

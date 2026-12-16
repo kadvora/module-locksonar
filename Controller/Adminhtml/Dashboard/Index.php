@@ -25,7 +25,7 @@ class Index extends Action implements HttpGetActionInterface
     {
         /** @var Page $resultPage */
         $resultPage = $this->resultPageFactory->create();
-        $resultPage->setActiveMenu('Kadvora_LockSonar::dashboard');
+        $resultPage->setActiveMenu('Kadvora_LockSonar::security_monitor');
         $resultPage->getConfig()->getTitle()->prepend((string) __('LockSonar Security Monitor'));
 
         return $resultPage;
