@@ -7,7 +7,7 @@ class SemverMatcher
 {
     /**
      * Evaluates whether $version satisfies a semver range expression supporting
-     * <, <=, >, >=, =, ==, !=, ^, ~, comma/space AND constraints, and || OR clauses.
+     * <, <=, >, >=, =, ==, !=, ^, ~, comma/space AND constraints, and | / || OR clauses.
      */
     public function satisfies(string $version, string $range): bool
     {
@@ -22,7 +22,10 @@ class SemverMatcher
             return true;
         }
 
-        $orClauses = explode('||', $cleanRange);
+        $orClauses = preg_split('/\|\|?/', $cleanRange);
+        if (!is_array($orClauses)) {
+            return false;
+        }
         foreach ($orClauses as $orClause) {
             $clause = trim($orClause);
             if ($clause === '') {

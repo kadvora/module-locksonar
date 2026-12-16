@@ -167,6 +167,17 @@ final class ThirdPartyScannerTest extends TestCase
         );
     }
 
+    public function testSemverMatcherSupportsPackagistSinglePipeOrRanges(): void
+    {
+        $matcher = new SemverMatcher();
+        $range = '>=5.4.0,<5.4.59|>=6.4.0,<6.4.53|>=7.4.0,<7.4.27|>=8.2.0,<8.2.2';
+
+        self::assertTrue($matcher->satisfies('7.4.26', $range));
+        self::assertTrue($matcher->satisfies('8.2.1', $range));
+        self::assertFalse($matcher->satisfies('7.4.27', $range));
+        self::assertFalse($matcher->satisfies('8.2.2', $range));
+    }
+
     private function removeDirectory(string $dir): void
     {
         if (!is_dir($dir)) {
