@@ -3,7 +3,6 @@
     "description": "Passive read-only security vulnerability, isolated patch, third-party advisory, and PCI-DSS 4.0 defensive posture monitor for Magento 2 / Mage-OS / Adobe Commerce.",
     "type": "magento2-module",
     "license": "MIT",
-    "version": "1.0.0",
     "homepage": "https://github.com/kadvora/locksonar",
     "keywords": [
         "magento2",
