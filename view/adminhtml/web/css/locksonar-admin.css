@@ -797,8 +797,18 @@ button.ls-test-alert-btn:focus-visible {
     display: none;
 }
 
+.locksonar-dashboard button.ls-search-clear:focus,
+.locksonar-dashboard button.ls-search-clear:active {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    color: var(--ls-muted);
+}
+
 .locksonar-dashboard button.ls-search-clear:hover {
     background: #f1f5f9;
+    border: 0;
+    box-shadow: none;
     color: var(--ls-ink);
 }
 
@@ -808,7 +818,9 @@ button.ls-test-alert-btn:focus-visible {
     outline-offset: 2px;
 }
 
-.locksonar-dashboard button.ls-filter-btn {
+.locksonar-dashboard button.ls-filter-btn,
+.locksonar-dashboard button.ls-filter-btn:focus,
+.locksonar-dashboard button.ls-filter-btn:active {
     appearance: none;
     display: inline-flex;
     align-items: center;
@@ -832,14 +844,18 @@ button.ls-test-alert-btn:focus-visible {
 }
 
 .locksonar-dashboard button.ls-filter-btn:hover {
-    background: rgba(255, 255, 255, 0.7);
+    background: rgba(255, 255, 255, 0.78);
     border-color: transparent;
+    box-shadow: none;
     color: var(--ls-ink);
 }
 
-.locksonar-dashboard button.ls-filter-btn.is-active {
+.locksonar-dashboard button.ls-filter-btn.is-active,
+.locksonar-dashboard button.ls-filter-btn.is-active:hover,
+.locksonar-dashboard button.ls-filter-btn.is-active:focus,
+.locksonar-dashboard button.ls-filter-btn.is-active:active {
     background: #ffffff;
-    border-color: #e2e8f0;
+    border-color: #cbd5e1;
     color: var(--ls-ink);
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
@@ -864,10 +880,14 @@ button.ls-test-alert-btn:focus-visible {
     color: #ffffff;
 }
 
-.locksonar-dashboard button.ls-filter-btn:focus-visible,
-.locksonar-dashboard button.ls-sort-btn:focus-visible {
+.locksonar-dashboard button.ls-filter-btn:focus-visible {
     outline: 2px solid #0284c7;
     outline-offset: 2px;
+}
+
+.locksonar-dashboard button.ls-sort-btn:focus-visible {
+    outline: 2px solid #0284c7;
+    outline-offset: -2px;
 }
 
 .ls-sort-hint {
@@ -897,6 +917,8 @@ button.ls-test-alert-btn:focus-visible {
 
 .ls-table {
     width: 100%;
+    min-width: 1080px;
+    table-layout: fixed;
     border-collapse: collapse;
     font-size: 12.5px;
 }
@@ -915,23 +937,43 @@ button.ls-test-alert-btn:focus-visible {
     vertical-align: middle;
 }
 
-.ls-table thead th.ls-col-details {
-    padding: 11px 14px;
+.ls-table thead th.ls-col-seq {
+    width: 124px;
 }
 
-.locksonar-dashboard button.ls-sort-btn {
+.ls-table thead th.ls-col-advisory {
+    width: auto;
+}
+
+.ls-table thead th.ls-col-signals {
+    width: 210px;
+}
+
+.ls-table thead th.ls-col-days {
+    width: 140px;
+}
+
+.ls-table thead th.ls-col-details {
+    width: 32%;
+    padding: 12px 14px;
+}
+
+.locksonar-dashboard button.ls-sort-btn,
+.locksonar-dashboard button.ls-sort-btn:focus,
+.locksonar-dashboard button.ls-sort-btn:active {
     appearance: none;
     display: inline-flex;
     align-items: center;
     justify-content: flex-start;
     gap: 8px;
     width: 100%;
-    padding: 11px 14px;
+    padding: 12px 14px;
     margin: 0;
     min-height: 0;
     border: 0;
     border-radius: 0;
     background: transparent;
+    background-color: transparent;
     box-shadow: none;
     text-shadow: none;
     color: #475569;
@@ -945,14 +987,29 @@ button.ls-test-alert-btn:focus-visible {
 }
 
 .locksonar-dashboard button.ls-sort-btn:hover {
-    background: #f1f5f9;
+    background: #eef2f7;
+    background-color: #eef2f7;
     border: 0;
+    box-shadow: none;
     color: #0f172a;
 }
 
-.locksonar-dashboard button.ls-sort-btn.is-sorted {
-    color: #0f172a;
-    background: #f1f5f9;
+.locksonar-dashboard button.ls-sort-btn.is-sorted,
+.locksonar-dashboard button.ls-sort-btn.is-sorted:focus,
+.locksonar-dashboard button.ls-sort-btn.is-sorted:active {
+    color: #0c4a6e;
+    background: #f0f9ff;
+    background-color: #f0f9ff;
+    border: 0;
+    box-shadow: inset 0 -2px 0 #0369a1;
+}
+
+.locksonar-dashboard button.ls-sort-btn.is-sorted:hover {
+    color: #0c4a6e;
+    background: #e0f2fe;
+    background-color: #e0f2fe;
+    border: 0;
+    box-shadow: inset 0 -2px 0 #0369a1;
 }
 
 .ls-sort-indicator {
@@ -1137,6 +1194,7 @@ button.ls-test-alert-btn:focus-visible {
     font-weight: 600;
     color: var(--ls-ink-secondary);
     margin-bottom: 6px;
+    overflow-wrap: break-word;
 }
 
 .ls-tag-row {
@@ -1263,6 +1321,7 @@ button.ls-test-alert-btn:focus-visible {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    overflow-wrap: break-word;
 }
 
 .ls-detail-block strong {
