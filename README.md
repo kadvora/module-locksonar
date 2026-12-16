@@ -5,6 +5,7 @@
 Passive, strictly **read-only** security vulnerability, isolated patch verification, third-party extension advisory, and **PCI-DSS 4.0** defensive posture monitoring module for **Magento Open Source**, **Mage-OS**, and **Adobe Commerce** (`2.4.6–2.4.9+`, `PHP 8.1–8.5`).
 
 [![Live Interactive Demo](https://img.shields.io/badge/Live%20Demo-Interactive%20Sandbox-0284C7?logo=githubpages&logoColor=white)](https://kadvora.github.io/locksonar/)
+[![Packagist Version](https://img.shields.io/packagist/v/kadvora/module-locksonar?label=Packagist&color=0F766E)](https://packagist.org/packages/kadvora/module-locksonar)
 [![PHP 8.1–8.5](https://img.shields.io/badge/PHP-8.1%E2%80%938.5-777BB4?logo=php&logoColor=white)](composer.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-1E293B)](LICENSE)
 
