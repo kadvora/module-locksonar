@@ -5,13 +5,17 @@ namespace Kadvora\LockSonar\Controller\Adminhtml\Scan;
 
 use Kadvora\LockSonar\Api\Data\Finding;
 use Kadvora\LockSonar\Api\Data\PostureResult;
+use Kadvora\LockSonar\Api\Data\ScanSnapshot;
 use Kadvora\LockSonar\Api\ScanRunnerInterface;
+use Kadvora\LockSonar\ViewModel\DashboardViewModel;
 use Magento\Backend\App\Action;
 use Magento\Backend\App\Action\Context;
+use Magento\Backend\Block\Template;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\Controller\Result\JsonFactory;
 use Magento\Framework\Controller\ResultInterface;
 use Magento\Framework\Data\Form\FormKey\Validator as FormKeyValidator;
+use Magento\Framework\View\LayoutFactory;
 use Psr\Log\LoggerInterface;
 
 class Run extends Action implements HttpPostActionInterface
@@ -23,6 +27,8 @@ class Run extends Action implements HttpPostActionInterface
         private readonly JsonFactory $resultJsonFactory,
         private readonly FormKeyValidator $formKeyValidator,
         private readonly ScanRunnerInterface $scanRunner,
+        private readonly LayoutFactory $layoutFactory,
+        private readonly DashboardViewModel $dashboardViewModel,
         private readonly LoggerInterface $logger
     ) {
         parent::__construct($context);
@@ -64,6 +70,11 @@ class Run extends Action implements HttpPostActionInterface
                 'success' => true,
                 'overall_status' => $snapshot->getOverallStatus(),
                 'scanned_at' => $snapshot->getScannedAt(),
+                'last_snapshot_label' => (string) __(
+                    'Last snapshot: %1',
+                    $this->dashboardViewModel->formatUtcDateTime($snapshot->getScannedAt())
+                ),
+                'dashboard_html' => $this->renderDashboardContentHtml($snapshot),
                 'active_exposures' => $activeExposures,
                 'mitigated_count' => $mitigatedCount,
                 'findings_count' => count($snapshot->getFindings()),
@@ -83,5 +94,23 @@ class Run extends Action implements HttpPostActionInterface
                 'message' => (string) __('Scan could not complete. Please retry or check the system security log.'),
             ]);
         }
+    }
+
+    private function renderDashboardContentHtml(ScanSnapshot $snapshot): string
+    {
+        $layout = $this->layoutFactory->create();
+        $block = $layout->createBlock(
+            Template::class,
+            'locksonar.dashboard.content',
+            [
+                'data' => [
+                    'template' => 'Kadvora_LockSonar::dashboard/content.phtml',
+                    'view_model' => $this->dashboardViewModel,
+                    'snapshot' => $snapshot,
+                ],
+            ]
+        );
+
+        return $block->toHtml();
     }
 }

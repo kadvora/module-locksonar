@@ -91,7 +91,15 @@
     border: 1px solid rgba(148, 163, 184, 0.3);
 }
 
-/* Floating Toast Notification (zero layout shift, hover-pausable, persists across scan reload) */
+/* Floating Toast Notification (zero layout shift, hover-pausable, single result toast) */
+.ls-dashboard-content {
+    transition: opacity 0.18s ease;
+}
+
+.ls-dashboard-content.is-scanning {
+    opacity: 0.78;
+}
+
 .ls-toast-viewport {
     position: fixed;
     right: 24px;
@@ -277,6 +285,7 @@
 
 @media (prefers-reduced-motion: reduce) {
     .ls-toast,
+    .ls-dashboard-content,
     .ls-btn-spinner,
     .ls-kpi-card.ls-kpi-refreshed,
     .ls-details summary::after {

@@ -12,6 +12,14 @@
                 <arguments>
                     <argument name="view_model" xsi:type="object">Kadvora\LockSonar\ViewModel\DashboardViewModel</argument>
                 </arguments>
+                <block class="Magento\Backend\Block\Template"
+                       name="locksonar.dashboard.content"
+                       as="dashboard_content"
+                       template="Kadvora_LockSonar::dashboard/content.phtml">
+                    <arguments>
+                        <argument name="view_model" xsi:type="object">Kadvora\LockSonar\ViewModel\DashboardViewModel</argument>
+                    </arguments>
+                </block>
             </block>
         </referenceContainer>
     </body>

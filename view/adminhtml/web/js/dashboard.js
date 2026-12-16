@@ -1,19 +1,23 @@
 define(['jquery'], function ($) {
     'use strict';
 
-    var STORAGE_KEY = 'locksonar_post_reload_toast';
-
     return function (config, element) {
         var $root = $(element);
         var $toast = $root.find('[data-role="ls-toast"]');
         var $toastTitle = $toast.find('[data-role="ls-toast-title"]');
         var $toastDetail = $toast.find('[data-role="ls-toast-detail"]');
         var $toastProgress = $toast.find('[data-role="ls-toast-progress"]');
+        var $contentWrap = $root.find('[data-role="ls-dashboard-content"]');
+        var $lastSnapshot = $root.find('[data-role="ls-last-snapshot"]');
         var hideTimer = null;
         var finishHideTimer = null;
         var remainingMs = 0;
         var timerStartedAt = 0;
         var activeDurationMs = 0;
+        var currentSortKey = 'priority';
+        var currentSortDir = 'desc';
+        var currentSortLabel = 'Risk Priority';
+        var currentFilter = 'all';
 
         function clearTimers() {
             if (hideTimer !== null) {
@@ -106,26 +110,6 @@ define(['jquery'], function ($) {
             dismissToast();
         });
 
-        /* Restore post-scan toast smoothly after reload so the user can read the result calmly */
-        try {
-            var savedRaw = window.sessionStorage.getItem(STORAGE_KEY);
-            if (savedRaw) {
-                window.sessionStorage.removeItem(STORAGE_KEY);
-                var saved = JSON.parse(savedRaw);
-                if (saved && saved.title) {
-                    window.setTimeout(function () {
-                        showToast(saved.title, saved.detail || '', saved.tone || 'pass', 6500);
-                        $root.find('.ls-kpi-card').addClass('ls-kpi-refreshed');
-                        window.setTimeout(function () {
-                            $root.find('.ls-kpi-card').removeClass('ls-kpi-refreshed');
-                        }, 1200);
-                    }, 180);
-                }
-            }
-        } catch (err) {
-            /* Ignore sessionStorage restrictions in hardened browsers */
-        }
-
         function copyTextToClipboard(text) {
             if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
                 return navigator.clipboard.writeText(text);
@@ -184,18 +168,206 @@ define(['jquery'], function ($) {
             }
         }
 
+        function collectOpenDetailIds() {
+            var openIds = {};
+            $root.find('[data-role="ls-finding-row"]').each(function () {
+                var $row = $(this);
+                var advisoryId = $row.attr('data-advisory-id');
+                if (advisoryId && $row.find('details[open]').length > 0) {
+                    openIds[advisoryId] = true;
+                }
+            });
+            return openIds;
+        }
+
+        function restoreOpenDetails(openIds) {
+            if (!openIds) {
+                return;
+            }
+            $root.find('[data-role="ls-finding-row"]').each(function () {
+                var $row = $(this);
+                var advisoryId = $row.attr('data-advisory-id');
+                if (advisoryId && openIds[advisoryId]) {
+                    $row.find('details').attr('open', 'open');
+                }
+            });
+        }
+
+        function compareRows(rowA, rowB, sortKey, sortDir) {
+            var $a = $(rowA);
+            var $b = $(rowB);
+            var mult = sortDir === 'asc' ? 1 : -1;
+            var diff = 0;
+
+            if (sortKey === 'priority') {
+                var rankA = parseInt($a.attr('data-priority-rank'), 10) || 9999;
+                var rankB = parseInt($b.attr('data-priority-rank'), 10) || 9999;
+                diff = sortDir === 'desc' ? (rankA - rankB) : (rankB - rankA);
+            } else if (sortKey === 'seq') {
+                var seqA = parseInt($a.attr('data-seq-order'), 10) || 9999;
+                var seqB = parseInt($b.attr('data-seq-order'), 10) || 9999;
+                if (seqA === 9999 && seqB !== 9999) {
+                    return 1;
+                }
+                if (seqB === 9999 && seqA !== 9999) {
+                    return -1;
+                }
+                diff = (seqA - seqB) * mult;
+            } else if (sortKey === 'status') {
+                var stA = parseInt($a.attr('data-status-rank'), 10) || 99;
+                var stB = parseInt($b.attr('data-status-rank'), 10) || 99;
+                diff = (stA - stB) * mult;
+            } else if (sortKey === 'exposure') {
+                var expA = parseInt($a.attr('data-exposure-days'), 10);
+                var expB = parseInt($b.attr('data-exposure-days'), 10);
+                if (isNaN(expA)) {
+                    expA = -1;
+                }
+                if (isNaN(expB)) {
+                    expB = -1;
+                }
+                if (expA < 0 && expB >= 0) {
+                    return 1;
+                }
+                if (expB < 0 && expA >= 0) {
+                    return -1;
+                }
+                diff = (expA - expB) * mult;
+            }
+
+            if (diff !== 0) {
+                return diff;
+            }
+
+            var tieA = parseInt($a.attr('data-priority-rank'), 10) || 9999;
+            var tieB = parseInt($b.attr('data-priority-rank'), 10) || 9999;
+            return tieA - tieB;
+        }
+
+        function updateSortLabel(label, sortKey, sortDir) {
+            var $sortLabel = $root.find('[data-role="ls-sort-label"]');
+            if (!$sortLabel.length) {
+                return;
+            }
+            var suffix = sortDir === 'asc' ? 'Ascending' : 'Descending';
+            if (sortKey === 'priority') {
+                suffix = sortDir === 'desc' ? 'Highest first' : 'Lowest first';
+            } else if (sortKey === 'seq') {
+                suffix = sortDir === 'asc' ? 'Apply order #1 first' : 'Reverse order';
+            } else if (sortKey === 'status') {
+                suffix = sortDir === 'asc' ? 'Active first' : 'Mitigated first';
+            }
+            $sortLabel.text(label + ' (' + suffix + ')');
+        }
+
+        function applySort(sortKey, sortDir, label) {
+            var $tbody = $root.find('[data-role="ls-findings-tbody"]');
+            if (!$tbody.length) {
+                return;
+            }
+
+            var rows = $tbody.children('[data-role="ls-finding-row"]').get();
+            rows.sort(function (a, b) {
+                return compareRows(a, b, sortKey, sortDir);
+            });
+            $.each(rows, function (_, row) {
+                $tbody.append(row);
+            });
+
+            var $sortButtons = $root.find('[data-role="ls-sort"]');
+            $sortButtons.each(function () {
+                var $other = $(this);
+                var isTarget = ($other.attr('data-sort-key') || '') === sortKey;
+                $other.removeClass('is-sorted is-asc is-desc');
+                if (isTarget) {
+                    $other.addClass('is-sorted ' + (sortDir === 'asc' ? 'is-asc' : 'is-desc'));
+                    $other.closest('th').attr('aria-sort', sortDir === 'asc' ? 'ascending' : 'descending');
+                } else {
+                    $other.closest('th').attr('aria-sort', 'none');
+                }
+            });
+
+            updateSortLabel(label, sortKey, sortDir);
+        }
+
+        function applyFilter(filter) {
+            var $tbody = $root.find('[data-role="ls-findings-tbody"]');
+            if (!$tbody.length) {
+                return;
+            }
+
+            var $filterButtons = $root.find('[data-role="ls-filter"]');
+            var $countPill = $root.find('[data-role="ls-findings-count"]');
+            var total = parseInt($countPill.attr('data-total'), 10) || 0;
+            var visible = 0;
+
+            $filterButtons.each(function () {
+                var $other = $(this);
+                var active = ($other.attr('data-filter') || 'all') === filter;
+                $other.toggleClass('is-active', active).attr('aria-pressed', active ? 'true' : 'false');
+            });
+
+            $tbody.children('[data-role="ls-finding-row"]').each(function () {
+                var $row = $(this);
+                var show = true;
+                if (filter === 'active') {
+                    show = $row.attr('data-filter-active') === '1';
+                } else if (filter === 'critical') {
+                    show = $row.attr('data-filter-critical') === '1';
+                } else if (filter === 'mitigated') {
+                    show = $row.attr('data-filter-mitigated') === '1';
+                }
+
+                if (show) {
+                    $row.removeAttr('hidden');
+                    visible++;
+                } else {
+                    $row.attr('hidden', 'hidden');
+                }
+            });
+
+            var $emptyFilterRow = $tbody.children('[data-role="ls-empty-filter-row"]');
+            if ($emptyFilterRow.length) {
+                if (visible === 0) {
+                    $emptyFilterRow.removeAttr('hidden');
+                } else {
+                    $emptyFilterRow.attr('hidden', 'hidden');
+                }
+            }
+
+            if ($countPill.length) {
+                $countPill.text(
+                    filter === 'all'
+                        ? (total + ' finding(s)')
+                        : ('Showing ' + visible + ' of ' + total + ' finding(s)')
+                );
+            }
+        }
+
+        function pulseRefreshedCards() {
+            var $cards = $root.find('.ls-kpi-card');
+            $cards.addClass('ls-kpi-refreshed');
+            window.setTimeout(function () {
+                $cards.removeClass('ls-kpi-refreshed');
+            }, 1050);
+        }
+
         $root.on('click', '[data-role="ls-run-scan"]', function () {
             var $button = $(this);
+            if ($button.prop('disabled')) {
+                return;
+            }
+
             var $label = $button.find('[data-role="ls-btn-label"]');
             var originalLabel = $label.length ? $label.text() : $button.text();
+            var openDetailIds = collectOpenDetailIds();
+
+            if ($toast.hasClass('is-visible')) {
+                dismissToast();
+            }
 
             setScanButtonState($button, true, 'Scanning...');
-            showToast(
-                'Running passive security scan',
-                'Verifying Ed25519 feed signature, file fingerprints, and PCI-DSS 4.0 posture.',
-                'info',
-                0
-            );
+            $contentWrap.addClass('is-scanning').attr('aria-busy', 'true');
 
             $.ajax({
                 url: config.scanUrl,
@@ -205,20 +377,36 @@ define(['jquery'], function ($) {
                     form_key: window.FORM_KEY || ''
                 }
             }).done(function (response) {
+                $contentWrap.removeClass('is-scanning').attr('aria-busy', 'false');
+
                 if (response && response.success) {
-                    var summaryDetail = formatScanSummaryDetail(response);
-                    var tone = (response.active_exposures > 0) ? 'warn' : 'pass';
-                    try {
-                        window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({
-                            title: 'Security scan completed',
-                            detail: summaryDetail || 'Snapshot updated with the latest passive assessment.',
-                            tone: tone
-                        }));
-                    } catch (err) {
-                        /* Fallback silently if storage unavailable */
+                    if (typeof response.dashboard_html === 'string' && response.dashboard_html !== '') {
+                        $contentWrap.html(response.dashboard_html);
+                        if (currentSortKey !== 'priority' || currentSortDir !== 'desc') {
+                            applySort(currentSortKey, currentSortDir, currentSortLabel);
+                        }
+                        if (currentFilter !== 'all') {
+                            applyFilter(currentFilter);
+                        }
+                        restoreOpenDetails(openDetailIds);
+                    } else {
+                        setScanButtonState($button, false, originalLabel);
                     }
 
-                    window.location.reload();
+                    if (typeof response.last_snapshot_label === 'string' && response.last_snapshot_label !== '') {
+                        $lastSnapshot.text(response.last_snapshot_label);
+                    }
+
+                    pulseRefreshedCards();
+
+                    var summaryDetail = formatScanSummaryDetail(response);
+                    var tone = (response.active_exposures > 0) ? 'warn' : 'pass';
+                    showToast(
+                        'Security scan completed',
+                        summaryDetail || 'Snapshot updated with the latest passive assessment.',
+                        tone,
+                        6500
+                    );
                     return;
                 }
 
@@ -228,6 +416,7 @@ define(['jquery'], function ($) {
                 showToast('Scan failed', errorMsg, 'fail', 7000);
                 setScanButtonState($button, false, originalLabel);
             }).fail(function (jqXHR) {
+                $contentWrap.removeClass('is-scanning').attr('aria-busy', 'false');
                 var msg = 'The request could not be completed (HTTP ' + (jqXHR.status || 'network error') + ').';
                 if (jqXHR.responseJSON && jqXHR.responseJSON.message) {
                     msg = jqXHR.responseJSON.message;
@@ -285,86 +474,7 @@ define(['jquery'], function ($) {
             handleCopyBrief(config.briefJsonUrl, 'Technical Brief (JSON)', $(this));
         });
 
-        /* Interactive Findings Table Sorting & Filtering (Strict-CSP safe) */
-        var $tbody = $root.find('[data-role="ls-findings-tbody"]');
-        var $sortButtons = $root.find('[data-role="ls-sort"]');
-        var $sortLabel = $root.find('[data-role="ls-sort-label"]');
-        var $filterButtons = $root.find('[data-role="ls-filter"]');
-        var $countPill = $root.find('[data-role="ls-findings-count"]');
-        var currentSortKey = 'priority';
-        var currentSortDir = 'desc';
-
-        function compareRows(rowA, rowB, sortKey, sortDir) {
-            var $a = $(rowA);
-            var $b = $(rowB);
-            var mult = sortDir === 'asc' ? 1 : -1;
-            var diff = 0;
-
-            if (sortKey === 'priority') {
-                var rankA = parseInt($a.attr('data-priority-rank'), 10) || 9999;
-                var rankB = parseInt($b.attr('data-priority-rank'), 10) || 9999;
-                diff = sortDir === 'desc' ? (rankA - rankB) : (rankB - rankA);
-            } else if (sortKey === 'seq') {
-                var seqA = parseInt($a.attr('data-seq-order'), 10) || 9999;
-                var seqB = parseInt($b.attr('data-seq-order'), 10) || 9999;
-                if (seqA === 9999 && seqB !== 9999) {
-                    return 1;
-                }
-                if (seqB === 9999 && seqA !== 9999) {
-                    return -1;
-                }
-                diff = (seqA - seqB) * mult;
-            } else if (sortKey === 'status') {
-                var stA = parseInt($a.attr('data-status-rank'), 10) || 99;
-                var stB = parseInt($b.attr('data-status-rank'), 10) || 99;
-                diff = (stA - stB) * mult;
-            } else if (sortKey === 'exposure') {
-                var expA = parseInt($a.attr('data-exposure-days'), 10);
-                var expB = parseInt($b.attr('data-exposure-days'), 10);
-                if (isNaN(expA)) {
-                    expA = -1;
-                }
-                if (isNaN(expB)) {
-                    expB = -1;
-                }
-                if (expA < 0 && expB >= 0) {
-                    return 1;
-                }
-                if (expB < 0 && expA >= 0) {
-                    return -1;
-                }
-                diff = (expA - expB) * mult;
-            }
-
-            if (diff !== 0) {
-                return diff;
-            }
-
-            var tieA = parseInt($a.attr('data-priority-rank'), 10) || 9999;
-            var tieB = parseInt($b.attr('data-priority-rank'), 10) || 9999;
-            return tieA - tieB;
-        }
-
-        function updateSortLabel(label, sortKey, sortDir) {
-            if (!$sortLabel.length) {
-                return;
-            }
-            var suffix = sortDir === 'asc' ? 'Ascending' : 'Descending';
-            if (sortKey === 'priority') {
-                suffix = sortDir === 'desc' ? 'Highest first' : 'Lowest first';
-            } else if (sortKey === 'seq') {
-                suffix = sortDir === 'asc' ? 'Apply order #1 first' : 'Reverse order';
-            } else if (sortKey === 'status') {
-                suffix = sortDir === 'asc' ? 'Active first' : 'Mitigated first';
-            }
-            $sortLabel.text(label + ' (' + suffix + ')');
-        }
-
         $root.on('click', '[data-role="ls-sort"]', function () {
-            if (!$tbody.length) {
-                return;
-            }
-
             var $btn = $(this);
             var key = $btn.attr('data-sort-key') || 'priority';
             var defaultDir = $btn.attr('data-default-dir') || 'desc';
@@ -376,77 +486,15 @@ define(['jquery'], function ($) {
                 currentSortKey = key;
                 currentSortDir = defaultDir;
             }
+            currentSortLabel = label;
 
-            var rows = $tbody.children('[data-role="ls-finding-row"]').get();
-            rows.sort(function (a, b) {
-                return compareRows(a, b, currentSortKey, currentSortDir);
-            });
-            $.each(rows, function (_, row) {
-                $tbody.append(row);
-            });
-
-            $sortButtons.each(function () {
-                var $other = $(this);
-                $other.removeClass('is-sorted is-asc is-desc');
-                $other.closest('th').attr('aria-sort', 'none');
-            });
-
-            $btn.addClass('is-sorted ' + (currentSortDir === 'asc' ? 'is-asc' : 'is-desc'));
-            $btn.closest('th').attr('aria-sort', currentSortDir === 'asc' ? 'ascending' : 'descending');
-            updateSortLabel(label, currentSortKey, currentSortDir);
+            applySort(currentSortKey, currentSortDir, currentSortLabel);
         });
 
         $root.on('click', '[data-role="ls-filter"]', function () {
-            if (!$tbody.length) {
-                return;
-            }
-
             var $btn = $(this);
-            var filter = $btn.attr('data-filter') || 'all';
-            var total = parseInt($countPill.attr('data-total'), 10) || 0;
-            var visible = 0;
-
-            $filterButtons.each(function () {
-                var $other = $(this);
-                var active = $other.is($btn);
-                $other.toggleClass('is-active', active).attr('aria-pressed', active ? 'true' : 'false');
-            });
-
-            $tbody.children('[data-role="ls-finding-row"]').each(function () {
-                var $row = $(this);
-                var show = true;
-                if (filter === 'active') {
-                    show = $row.attr('data-filter-active') === '1';
-                } else if (filter === 'critical') {
-                    show = $row.attr('data-filter-critical') === '1';
-                } else if (filter === 'mitigated') {
-                    show = $row.attr('data-filter-mitigated') === '1';
-                }
-
-                if (show) {
-                    $row.removeAttr('hidden');
-                    visible++;
-                } else {
-                    $row.attr('hidden', 'hidden');
-                }
-            });
-
-            var $emptyFilterRow = $tbody.children('[data-role="ls-empty-filter-row"]');
-            if ($emptyFilterRow.length) {
-                if (visible === 0) {
-                    $emptyFilterRow.removeAttr('hidden');
-                } else {
-                    $emptyFilterRow.attr('hidden', 'hidden');
-                }
-            }
-
-            if ($countPill.length) {
-                $countPill.text(
-                    filter === 'all'
-                        ? (total + ' finding(s)')
-                        : ('Showing ' + visible + ' of ' + total + ' finding(s)')
-                );
-            }
+            currentFilter = $btn.attr('data-filter') || 'all';
+            applyFilter(currentFilter);
         });
     };
 });
