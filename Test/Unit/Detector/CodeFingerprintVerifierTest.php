@@ -1,0 +1,142 @@
+<?php
+declare(strict_types=1);
+
+namespace Kadvora\LockSonar\Test\Unit\Detector;
+
+use Kadvora\LockSonar\Model\Detector\CodeFingerprintVerifier;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
+
+final class CodeFingerprintVerifierTest extends TestCase
+{
+    private string $tempRoot;
+    private string $outsideDir;
+    private CodeFingerprintVerifier $verifier;
+
+    protected function setUp(): void
+    {
+        $suffix = bin2hex(random_bytes(6));
+        $this->tempRoot = sys_get_temp_dir() . '/locksonar_fp_root_' . $suffix;
+        $this->outsideDir = sys_get_temp_dir() . '/locksonar_fp_outside_' . $suffix;
+
+        mkdir($this->tempRoot . '/vendor/magento/module-sample', 0750, true);
+        mkdir($this->outsideDir, 0750, true);
+
+        $this->verifier = new CodeFingerprintVerifier(new NullLogger());
+    }
+
+    protected function tearDown(): void
+    {
+        $this->removeDirectory($this->tempRoot);
+        $this->removeDirectory($this->outsideDir);
+    }
+
+    public function testContainsStringAndNotContainsString(): void
+    {
+        $relPath = 'vendor/magento/module-sample/Sample.php';
+        file_put_contents($this->tempRoot . '/' . $relPath, "<?php\n// patched_guard_token\n");
+
+        self::assertTrue($this->verifier->verifySingle(
+            $this->tempRoot,
+            $relPath,
+            CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+            'patched_guard_token'
+        ));
+
+        self::assertFalse($this->verifier->verifySingle(
+            $this->tempRoot,
+            $relPath,
+            CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+            'missing_token'
+        ));
+
+        self::assertTrue($this->verifier->verifySingle(
+            $this->tempRoot,
+            $relPath,
+            CodeFingerprintVerifier::MATCH_NOT_CONTAINS_STRING,
+            'vulnerable_legacy_call'
+        ));
+    }
+
+    public function testSha256MatchAndMismatch(): void
+    {
+        $relPath = 'vendor/magento/module-sample/HashTarget.php';
+        $content = "<?php\nreturn 'fixed';\n";
+        file_put_contents($this->tempRoot . '/' . $relPath, $content);
+        $expectedHash = hash('sha256', $content);
+
+        self::assertTrue($this->verifier->verifySingle(
+            $this->tempRoot,
+            $relPath,
+            CodeFingerprintVerifier::MATCH_SHA256,
+            $expectedHash
+        ));
+
+        self::assertFalse($this->verifier->verifySingle(
+            $this->tempRoot,
+            $relPath,
+            CodeFingerprintVerifier::MATCH_SHA256,
+            str_repeat('0', 64)
+        ));
+    }
+
+    public function testRejectsTraversalAbsolutePathAndEscapingSymlink(): void
+    {
+        $outsideSecret = $this->outsideDir . '/secret.txt';
+        file_put_contents($outsideSecret, 'TOP_SECRET_OUTSIDE');
+
+        $symlinkPath = $this->tempRoot . '/vendor/magento/module-sample/escaped_link.php';
+        symlink($outsideSecret, $symlinkPath);
+
+        self::assertNull($this->verifier->verifySingle(
+            $this->tempRoot,
+            '../' . basename($this->outsideDir) . '/secret.txt',
+            CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+            'TOP_SECRET_OUTSIDE'
+        ));
+
+        self::assertNull($this->verifier->verifySingle(
+            $this->tempRoot,
+            $outsideSecret,
+            CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+            'TOP_SECRET_OUTSIDE'
+        ));
+
+        self::assertNull($this->verifier->verifySingle(
+            $this->tempRoot,
+            "vendor/magento/module-sample/Sample.php\0.txt",
+            CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+            'anything'
+        ));
+
+        self::assertNull($this->verifier->verifySingle(
+            $this->tempRoot,
+            'vendor/magento/module-sample/escaped_link.php',
+            CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+            'TOP_SECRET_OUTSIDE'
+        ));
+    }
+
+    private function removeDirectory(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        $items = scandir($dir);
+        if (!is_array($items)) {
+            return;
+        }
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $path = $dir . DIRECTORY_SEPARATOR . $item;
+            if (is_link($path) || is_file($path)) {
+                @unlink($path);
+            } elseif (is_dir($path)) {
+                $this->removeDirectory($path);
+            }
+        }
+        @rmdir($dir);
+    }
+}

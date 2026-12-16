@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Store:etc/config.xsd">
+    <default>
+        <locksonar>
+            <general>
+                <enabled>1</enabled>
+                <cron_frequency>6h</cron_frequency>
+                <min_severity>IMPORTANT</min_severity>
+                <heartbeat_enabled>0</heartbeat_enabled>
+            </general>
+            <feed>
+                <mode>community</mode>
+                <feed_url>http://feed/feed-v1.json</feed_url>
+                <signature_url>http://feed/feed-v1.json.sig</signature_url>
+                <public_key_hex>36b659d842c088a9ddc29acab47c5d03b1554408e48622e239979797babc9776</public_key_hex>
+                <bearer_token/>
+                <stale_threshold_hours>72</stale_threshold_hours>
+            </feed>
+        </locksonar>
+    </default>
+</config>

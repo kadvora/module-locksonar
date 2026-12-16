@@ -1,0 +1,12 @@
+parameters:
+    level: 6
+    paths:
+        - Api
+        - Console
+        - Cron
+        - Logger
+        - Model
+    bootstrapFiles:
+        - Test/bootstrap.php
+    treatPhpDocTypesAsCertain: false
+    reportUnmatchedIgnoredErrors: false
