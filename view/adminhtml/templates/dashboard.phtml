@@ -236,32 +236,36 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
                                 data-role="ls-filter"
                                 data-filter="all"
                                 aria-pressed="true">
-                            <?= $escaper->escapeHtml(__('All (%1)', count($findings))) ?>
+                            <span><?= $escaper->escapeHtml(__('All')) ?></span>
+                            <span class="ls-filter-count"><?= (int) count($findings) ?></span>
                         </button>
                         <button type="button"
                                 class="ls-filter-btn"
                                 data-role="ls-filter"
                                 data-filter="active"
                                 aria-pressed="false">
-                            <?= $escaper->escapeHtml(__('Active Exposure (%1)', $kpi['active_count'])) ?>
+                            <span><?= $escaper->escapeHtml(__('Active Exposure')) ?></span>
+                            <span class="ls-filter-count"><?= (int) $kpi['active_count'] ?></span>
                         </button>
                         <button type="button"
                                 class="ls-filter-btn"
                                 data-role="ls-filter"
                                 data-filter="critical"
                                 aria-pressed="false">
-                            <?= $escaper->escapeHtml(__('Critical / Exploited (%1)', max($kpi['critical_count'], $kpi['exploited_count']))) ?>
+                            <span><?= $escaper->escapeHtml(__('Critical / Exploited')) ?></span>
+                            <span class="ls-filter-count"><?= (int) max($kpi['critical_count'], $kpi['exploited_count']) ?></span>
                         </button>
                         <button type="button"
                                 class="ls-filter-btn"
                                 data-role="ls-filter"
                                 data-filter="mitigated"
                                 aria-pressed="false">
-                            <?= $escaper->escapeHtml(__('Mitigated (%1)', $kpi['mitigated_count'])) ?>
+                            <span><?= $escaper->escapeHtml(__('Mitigated')) ?></span>
+                            <span class="ls-filter-count"><?= (int) $kpi['mitigated_count'] ?></span>
                         </button>
                     </div>
                     <div class="ls-sort-hint">
-                        <span><?= $escaper->escapeHtml(__('Active sort:')) ?></span>
+                        <span><?= $escaper->escapeHtml(__('Sorted by')) ?></span>
                         <strong data-role="ls-sort-label"><?= $escaper->escapeHtml(__('Risk Priority (Highest first)')) ?></strong>
                     </div>
                 </div>
