@@ -3,10 +3,22 @@ declare(strict_types=1);
 
 namespace Kadvora\LockSonar\Model\Notifier;
 
+use Kadvora\LockSonar\Model\Security\OutboundUrlGuard;
+
 class SmtpClient
 {
     public const DEFAULT_TIMEOUT_SECONDS = 5;
     public const MAX_TIMEOUT_SECONDS = 5;
+
+    /** @var list<int> */
+    public const ALLOWED_PORTS = [25, 465, 587, 1025, 2525];
+
+    private readonly OutboundUrlGuard $urlGuard;
+
+    public function __construct(?OutboundUrlGuard $urlGuard = null)
+    {
+        $this->urlGuard = $urlGuard ?? new OutboundUrlGuard();
+    }
 
     /**
      * Parse an SMTP DSN into normalized connection parameters.
@@ -58,6 +70,12 @@ class SmtpClient
             ? rawurldecode((string) $parts['pass'])
             : null;
 
+        if ($scheme === 'smtp' && ($username !== null || $password !== null)) {
+            throw new \InvalidArgumentException(
+                'Plaintext smtp:// DSN with authentication credentials is prohibited; use smtps:// or smtp+starttls://.'
+            );
+        }
+
         return [
             'scheme' => $scheme,
             'host' => $host,
@@ -102,9 +120,21 @@ class SmtpClient
             $cleanRecipients[] = $this->validateEmail($recipient, 'recipient');
         }
 
+        $validation = $this->urlGuard->validateHostAndPort(
+            $config['host'],
+            $config['port'],
+            self::ALLOWED_PORTS,
+            true
+        );
+        if (!$validation->isValid()) {
+            throw new \InvalidArgumentException(
+                $validation->getError() ?? 'SMTP target host or port is blocked by SSRF guardrails.'
+            );
+        }
+
         $timeout = min(max($timeoutSeconds, 1), self::MAX_TIMEOUT_SECONDS);
         $transportPrefix = $config['scheme'] === 'smtps' ? 'tls://' : 'tcp://';
-        $remote = sprintf('%s%s:%d', $transportPrefix, $config['host'], $config['port']);
+        $remote = sprintf('%s%s:%d', $transportPrefix, $validation->formatSocketHost(), $config['port']);
 
         $contextOptions = [];
         if ($config['scheme'] === 'smtps' || $config['scheme'] === 'smtp+starttls') {
@@ -113,6 +143,7 @@ class SmtpClient
                 'verify_peer_name' => true,
                 'allow_self_signed' => false,
                 'peer_name' => $config['host'],
+                'crypto_method' => STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT | STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT,
             ];
         }
 

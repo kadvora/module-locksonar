@@ -23,6 +23,7 @@ use Kadvora\LockSonar\Model\Notifier\MessageFormatter;
 use Kadvora\LockSonar\Model\Notifier\NotificationPool;
 use Kadvora\LockSonar\Model\Notifier\NotifierConfigProvider;
 use Kadvora\LockSonar\Model\Notifier\SmtpClient;
+use Kadvora\LockSonar\Model\Security\OutboundUrlGuard;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Encryption\EncryptorInterface;
 use Magento\Store\Model\StoreManagerInterface;
@@ -99,7 +100,8 @@ final class ChannelsTest extends TestCase
             $httpClient,
             $this->createStub(SmtpClient::class),
             $this->createStub(MagentoNativeMailSender::class),
-            new NullLogger()
+            new NullLogger(),
+            $this->createTestUrlGuard()
         );
 
         $result = $channel->send($this->makeSnapshot(), AlertDeduplicator::EVENT_SECURITY_ALERT, 'technical');
@@ -128,11 +130,85 @@ final class ChannelsTest extends TestCase
             $this->createStub(HttpPostClientInterface::class),
             $this->createStub(SmtpClient::class),
             $this->createStub(MagentoNativeMailSender::class),
-            new NullLogger()
+            new NullLogger(),
+            $this->createTestUrlGuard()
         );
         $badResult = $badChannel->sendTest();
         self::assertFalse($badResult->isSuccess());
         self::assertStringContainsString('HTTPS', $badResult->getMessage());
+    }
+
+    public function testEmailChannelSendGridSupportAndUnknownProviderFailsClosedWithoutResendFallback(): void
+    {
+        $sendgridKey = 'SG.secret_sendgrid_key_555';
+        $sgConfig = $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_EMAIL_ENABLED => '1',
+            NotifierConfigProvider::XML_PATH_EMAIL_RECIPIENTS => 'secops@example.com, lead@example.com',
+            NotifierConfigProvider::XML_PATH_EMAIL_FROM_EMAIL => 'alerts@example.com',
+            NotifierConfigProvider::XML_PATH_EMAIL_FROM_NAME => 'LockSonar SOC',
+            NotifierConfigProvider::XML_PATH_EMAIL_TRANSPORT_MODE => NotifierConfigProvider::TRANSPORT_STANDALONE_API,
+            NotifierConfigProvider::XML_PATH_EMAIL_API_PROVIDER => NotifierConfigProvider::API_PROVIDER_SENDGRID,
+            NotifierConfigProvider::XML_PATH_EMAIL_API_KEY => $sendgridKey,
+        ]);
+
+        $capturedSg = [];
+        $httpSg = $this->createStub(HttpPostClientInterface::class);
+        $httpSg->method('postJson')->willReturnCallback(
+            static function (string $url, string $jsonBody, array $headers) use (&$capturedSg): HttpResponse {
+                $capturedSg = compact('url', 'jsonBody', 'headers');
+                return new HttpResponse(202, '');
+            }
+        );
+
+        $sgChannel = new EmailChannel(
+            $sgConfig,
+            new MessageFormatter(),
+            $httpSg,
+            $this->createStub(SmtpClient::class),
+            $this->createStub(MagentoNativeMailSender::class),
+            new NullLogger(),
+            $this->createTestUrlGuard()
+        );
+        $sgResult = $sgChannel->sendTest();
+        self::assertTrue($sgResult->isSuccess());
+        self::assertSame(202, $sgResult->getHttpStatus());
+        self::assertSame('https://api.sendgrid.com/v3/mail/send', $capturedSg['url']);
+        self::assertSame('Bearer ' . $sendgridKey, $capturedSg['headers']['Authorization']);
+        $sgBody = json_decode($capturedSg['jsonBody'], true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(
+            [['email' => 'secops@example.com'], ['email' => 'lead@example.com']],
+            $sgBody['personalizations'][0]['to']
+        );
+        self::assertSame('alerts@example.com', $sgBody['from']['email']);
+        self::assertSame('LockSonar SOC', $sgBody['from']['name']);
+        self::assertSame('text/plain', $sgBody['content'][0]['type']);
+        self::assertSame('text/html', $sgBody['content'][1]['type']);
+
+        // Unknown provider MUST fail closed and NEVER send credentials to Resend or any endpoint
+        $unknownConfig = $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_EMAIL_ENABLED => '1',
+            NotifierConfigProvider::XML_PATH_EMAIL_RECIPIENTS => 'secops@example.com',
+            NotifierConfigProvider::XML_PATH_EMAIL_TRANSPORT_MODE => NotifierConfigProvider::TRANSPORT_STANDALONE_API,
+            NotifierConfigProvider::XML_PATH_EMAIL_API_PROVIDER => 'unknown_provider_xyz',
+            NotifierConfigProvider::XML_PATH_EMAIL_API_KEY => 'super_secret_key_must_not_leave',
+        ]);
+        self::assertSame('', $unknownConfig->getEmailApiProvider());
+
+        $neverCalledHttp = $this->createMock(HttpPostClientInterface::class);
+        $neverCalledHttp->expects(self::never())->method('postJson');
+
+        $unknownChannel = new EmailChannel(
+            $unknownConfig,
+            new MessageFormatter(),
+            $neverCalledHttp,
+            $this->createStub(SmtpClient::class),
+            $this->createStub(MagentoNativeMailSender::class),
+            new NullLogger(),
+            $this->createTestUrlGuard()
+        );
+        $unknownResult = $unknownChannel->sendTest();
+        self::assertFalse($unknownResult->isSuccess());
+        self::assertStringContainsString('Unsupported', $unknownResult->getMessage());
     }
 
     public function testEmailChannelStandaloneSmtpAndDsnParsing(): void
@@ -152,6 +228,28 @@ final class ChannelsTest extends TestCase
         self::assertSame('mailpit', $parsedMailpit['host']);
         self::assertSame(1025, $parsedMailpit['port']);
         self::assertNull($parsedMailpit['username']);
+
+        // Plaintext smtp:// with credentials MUST be rejected (LOW-04)
+        $plaintextAuthRejected = false;
+        try {
+            $smtpClientReal->parseDsn('smtp://user:pass@smtp.example.com:25');
+        } catch (\InvalidArgumentException $exception) {
+            $plaintextAuthRejected = true;
+            self::assertStringContainsString('prohibited', $exception->getMessage());
+        }
+        self::assertTrue($plaintextAuthRejected, 'Plaintext smtp:// with user:pass must throw InvalidArgumentException.');
+
+        // SSRF targets (disallowed ports & metadata/loopback hosts) MUST be rejected by SmtpClient::send()
+        $guardedSmtp = new SmtpClient($this->createTestUrlGuard());
+        foreach (['smtp://169.254.169.254:25', 'smtp://127.0.0.1:1025', 'smtp://mailpit:6379'] as $blockedDsn) {
+            $blocked = false;
+            try {
+                $guardedSmtp->send($blockedDsn, 'a@example.com', 'LS', ['b@example.com'], 'sub', 'plain', '<p>html</p>');
+            } catch (\InvalidArgumentException) {
+                $blocked = true;
+            }
+            self::assertTrue($blocked, sprintf('SmtpClient must reject SSRF target DSN: %s', $blockedDsn));
+        }
 
         $config = $this->createConfigProvider([
             NotifierConfigProvider::XML_PATH_EMAIL_ENABLED => '1',
@@ -235,7 +333,8 @@ final class ChannelsTest extends TestCase
             $httpPostmark,
             $this->createStub(SmtpClient::class),
             $this->createStub(MagentoNativeMailSender::class),
-            new NullLogger()
+            new NullLogger(),
+            $this->createTestUrlGuard()
         );
         self::assertTrue($pmChannel->sendTest()->isSuccess());
         self::assertSame('https://api.postmarkapp.com/email', $capturedPostmark['url']);
@@ -266,7 +365,8 @@ final class ChannelsTest extends TestCase
             $httpBrevo,
             $this->createStub(SmtpClient::class),
             $this->createStub(MagentoNativeMailSender::class),
-            new NullLogger()
+            new NullLogger(),
+            $this->createTestUrlGuard()
         );
         self::assertTrue($brevoChannel->sendTest()->isSuccess());
         self::assertSame('https://api.brevo.com/v3/smtp/email', $capturedBrevo['url']);
@@ -333,6 +433,19 @@ final class ChannelsTest extends TestCase
         $rejectedResult = $rejectedChannel->sendTest();
         self::assertFalse($rejectedResult->isSuccess());
         self::assertStringContainsString('chat not found', $rejectedResult->getMessage());
+
+        // Malformed Telegram bot token format must be rejected before HTTP call
+        $badTokenConfig = $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_TELEGRAM_ENABLED => '1',
+            NotifierConfigProvider::XML_PATH_TELEGRAM_BOT_TOKEN => 'not_a_valid_telegram_token',
+            NotifierConfigProvider::XML_PATH_TELEGRAM_CHAT_ID => '-1001234567890',
+        ]);
+        $neverHttp = $this->createMock(HttpPostClientInterface::class);
+        $neverHttp->expects(self::never())->method('postJson');
+        $badTokenChannel = new TelegramChannel($badTokenConfig, new MessageFormatter(), $neverHttp, new NullLogger());
+        $badTokenResult = $badTokenChannel->sendTest();
+        self::assertFalse($badTokenResult->isSuccess());
+        self::assertStringContainsString('format is invalid', $badTokenResult->getMessage());
     }
 
     public function testWebhookChannelHmacSignatureVerifiedByteForByte(): void
@@ -356,7 +469,13 @@ final class ChannelsTest extends TestCase
             }
         );
 
-        $channel = new WebhookChannel($config, new MessageFormatter(), $httpClient, new NullLogger());
+        $channel = new WebhookChannel(
+            $config,
+            new MessageFormatter(),
+            $httpClient,
+            new NullLogger(),
+            $this->createTestUrlGuard()
+        );
         self::assertTrue($channel->isEnabled());
         self::assertSame('executive', $channel->getRecipientProfile());
 
@@ -375,6 +494,67 @@ final class ChannelsTest extends TestCase
         self::assertSame('Store Gamma', $decoded['store_context']['store_label']);
         self::assertSame('shop.gamma.example', $decoded['store_context']['base_url_host']);
         self::assertSame('executive', $decoded['recipient_profile']);
+
+        // Webhook error redacts secret URL path/query and supports encrypted endpoint_url
+        $secretWebhookUrl = 'https://hooks.soc.example/services/T111/B222/SUPERSECRETTOKEN?key=abc';
+        $scopeEnc = $this->createStub(ScopeConfigInterface::class);
+        $scopeEnc->method('getValue')->willReturnCallback(
+            static fn (string $path): mixed => match ($path) {
+                NotifierConfigProvider::XML_PATH_WEBHOOK_ENABLED => '1',
+                NotifierConfigProvider::XML_PATH_WEBHOOK_ENDPOINT_URL => '0:3:ENCRYPTED_WEBHOOK_BLOB',
+                NotifierConfigProvider::XML_PATH_WEBHOOK_HMAC_SECRET => '0:3:ENCRYPTED_HMAC',
+                default => null,
+            }
+        );
+        $scopeEnc->method('isSetFlag')->willReturnCallback(
+            static fn (string $path): bool => $path === NotifierConfigProvider::XML_PATH_WEBHOOK_ENABLED
+        );
+        $encryptor = $this->createStub(EncryptorInterface::class);
+        $encryptor->method('decrypt')->willReturnCallback(
+            static fn (string $val): string => match ($val) {
+                '0:3:ENCRYPTED_WEBHOOK_BLOB' => $secretWebhookUrl,
+                '0:3:ENCRYPTED_HMAC' => $hmacSecret,
+                default => $val,
+            }
+        );
+        $encConfig = new NotifierConfigProvider($scopeEnc, $encryptor, $this->createStub(StoreManagerInterface::class));
+        self::assertSame($secretWebhookUrl, $encConfig->getWebhookEndpointUrl());
+
+        $webhookLogger = $this->createMemoryLogger();
+        $failingWebhookHttp = $this->createStub(HttpPostClientInterface::class);
+        $failingWebhookHttp->method('postJson')->willReturn(
+            new HttpResponse(500, '', 'POST failed to ' . $secretWebhookUrl . ' with ' . $hmacSecret)
+        );
+        $encWebhookChannel = new WebhookChannel(
+            $encConfig,
+            new MessageFormatter(),
+            $failingWebhookHttp,
+            $webhookLogger,
+            $this->createTestUrlGuard()
+        );
+        $failWebhookResult = $encWebhookChannel->sendTest();
+        self::assertFalse($failWebhookResult->isSuccess());
+        self::assertStringNotContainsString('SUPERSECRETTOKEN', $failWebhookResult->getMessage());
+        self::assertStringNotContainsString($hmacSecret, $failWebhookResult->getMessage());
+        self::assertStringContainsString('https://hooks.soc.example/[REDACTED]', $failWebhookResult->getMessage());
+        self::assertStringNotContainsString('SUPERSECRETTOKEN', implode("\n", $webhookLogger->messages));
+
+        // SSRF metadata target rejected by WebhookChannel before HTTP call
+        $ssrfConfig = $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_WEBHOOK_ENABLED => '1',
+            NotifierConfigProvider::XML_PATH_WEBHOOK_ENDPOINT_URL => 'https://169.254.169.254/latest/meta-data/',
+        ]);
+        $neverHttp = $this->createMock(HttpPostClientInterface::class);
+        $neverHttp->expects(self::never())->method('postJson');
+        $ssrfChannel = new WebhookChannel(
+            $ssrfConfig,
+            new MessageFormatter(),
+            $neverHttp,
+            new NullLogger(),
+            $this->createTestUrlGuard()
+        );
+        self::assertFalse($ssrfChannel->isEnabled());
+        self::assertFalse($ssrfChannel->sendTest()->isSuccess());
     }
 
     public function testCloudRelayChannelHttpContractAndHeaders(): void
@@ -399,7 +579,13 @@ final class ChannelsTest extends TestCase
             }
         );
 
-        $channel = new CloudRelayChannel($config, new MessageFormatter(), $httpClient, new NullLogger());
+        $channel = new CloudRelayChannel(
+            $config,
+            new MessageFormatter(),
+            $httpClient,
+            new NullLogger(),
+            $this->createTestUrlGuard()
+        );
         self::assertTrue($channel->isEnabled());
 
         $result = $channel->send($this->makeSnapshot(), AlertDeduplicator::EVENT_SECURITY_ALERT, 'executive');
@@ -512,6 +698,59 @@ final class ChannelsTest extends TestCase
         self::assertArrayHasKey('webhook', $retry);
     }
 
+    public function testNotificationPoolRedactsSecretsFromUnhandledChannelExceptionsAndCloudRelayBlocksSsrf(): void
+    {
+        $storage = $this->createInMemoryStorage();
+        $config = $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_MIN_SEVERITY => 'IMPORTANT',
+        ]);
+        $deduplicator = new AlertDeduplicator($storage, $config);
+
+        $leakyChannel = $this->createStub(NotificationChannelInterface::class);
+        $leakyChannel->method('getCode')->willReturn('telegram');
+        $leakyChannel->method('isEnabled')->willReturn(true);
+        $leakyChannel->method('getRecipientProfile')->willReturn('technical');
+        $leakyChannel->method('send')->willThrowException(
+            new \RuntimeException('Failed on https://api.telegram.org/bot11223344:AAH_SECRET_LEAK/sendMessage and smtps://u:Pass123@h:465')
+        );
+        $leakyChannel->method('sendTest')->willThrowException(
+            new \RuntimeException('Bearer sk_live_test_secret_999 failed on both routes')
+        );
+
+        $logger = $this->createMemoryLogger();
+        $pool = new NotificationPool($deduplicator, $logger, [$leakyChannel]);
+        $results = $pool->dispatchSnapshot($this->makeSnapshot(), new \DateTimeImmutable('2026-12-16T02:00:00+00:00'));
+
+        self::assertFalse($results['telegram']->isSuccess());
+        self::assertStringNotContainsString('AAH_SECRET_LEAK', $results['telegram']->getMessage());
+        self::assertStringNotContainsString('Pass123', $results['telegram']->getMessage());
+        self::assertStringNotContainsString('AAH_SECRET_LEAK', implode("\n", $logger->messages));
+
+        $testResult = $pool->sendTestAlert('telegram');
+        self::assertFalse($testResult->isSuccess());
+        self::assertStringNotContainsString('sk_live_test_secret_999', $testResult->getMessage());
+        self::assertStringContainsString('both routes', $testResult->getMessage());
+
+        // CloudRelayChannel blocks SSRF metadata/private URLs before HTTP call
+        $ssrfRelayConfig = $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_CLOUD_RELAY_ENABLED => '1',
+            NotifierConfigProvider::XML_PATH_CLOUD_RELAY_ENDPOINT_URL => 'https://10.0.0.1/v1/alerts',
+            NotifierConfigProvider::XML_PATH_CLOUD_RELAY_API_KEY => 'relay_secret_key',
+        ]);
+        $neverHttp = $this->createMock(HttpPostClientInterface::class);
+        $neverHttp->expects(self::never())->method('postJson');
+
+        $relayChannel = new CloudRelayChannel(
+            $ssrfRelayConfig,
+            new MessageFormatter(),
+            $neverHttp,
+            new NullLogger(),
+            $this->createTestUrlGuard()
+        );
+        self::assertFalse($relayChannel->isEnabled());
+        self::assertFalse($relayChannel->sendTest()->isSuccess());
+    }
+
     /**
      * @param array<string, mixed> $values
      */
@@ -553,7 +792,7 @@ final class ChannelsTest extends TestCase
                 return 0;
             }
 
-            public function saveLastSequence(int $sequence): void
+            public function saveLastSequence(int $sequence, bool $allowReset = false): void
             {
             }
 
@@ -585,6 +824,25 @@ final class ChannelsTest extends TestCase
                 $this->alertState = $state;
             }
         };
+    }
+
+    private function createTestUrlGuard(): OutboundUrlGuard
+    {
+        $dnsMap = [
+            'api.resend.com' => ['93.184.216.34'],
+            'api.postmarkapp.com' => ['93.184.216.34'],
+            'api.sendgrid.com' => ['93.184.216.34'],
+            'api.brevo.com' => ['93.184.216.34'],
+            'hooks.soc.example' => ['93.184.216.34'],
+            'relay.kadvora.example' => ['93.184.216.34'],
+            'insecure.example.com' => ['93.184.216.34'],
+            'mailpit' => ['172.18.0.6'],
+            'smtp.example.com' => ['93.184.216.34'],
+        ];
+
+        return new OutboundUrlGuard(
+            static fn (string $host): array => $dnsMap[$host] ?? []
+        );
     }
 
     private function createMemoryLogger(): AbstractLogger

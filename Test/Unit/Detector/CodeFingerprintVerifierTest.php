@@ -117,6 +117,68 @@ final class CodeFingerprintVerifierTest extends TestCase
         ));
     }
 
+    public function testVerifyRuleFingerprintsRequiresAllMatchesAndDoesNotReturnTrueOnPartialNull(): void
+    {
+        $existingFile = 'vendor/magento/module-sample/Patched.php';
+        file_put_contents($this->tempRoot . '/' . $existingFile, "<?php\n// fixed_marker_1\n// fixed_marker_2\n");
+
+        // All fingerprints match -> true
+        self::assertTrue($this->verifier->verifyRuleFingerprints($this->tempRoot, [
+            [
+                'relative_path' => $existingFile,
+                'match_type' => CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+                'expected_value' => 'fixed_marker_1',
+            ],
+            [
+                'relative_path' => $existingFile,
+                'match_type' => CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+                'expected_value' => 'fixed_marker_2',
+            ],
+        ]));
+
+        // One matches (true) and second file is missing (null) -> MUST return null (NOT true!)
+        self::assertNull($this->verifier->verifyRuleFingerprints($this->tempRoot, [
+            [
+                'relative_path' => $existingFile,
+                'match_type' => CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+                'expected_value' => 'fixed_marker_1',
+            ],
+            [
+                'relative_path' => 'vendor/magento/module-sample/DoesNotExist.php',
+                'match_type' => CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+                'expected_value' => 'other_marker',
+            ],
+        ]));
+
+        // One matches (true) and second uses unsupported match_type (null) -> MUST return null
+        self::assertNull($this->verifier->verifyRuleFingerprints($this->tempRoot, [
+            [
+                'relative_path' => $existingFile,
+                'match_type' => CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+                'expected_value' => 'fixed_marker_1',
+            ],
+            [
+                'relative_path' => $existingFile,
+                'match_type' => 'regex',
+                'expected_value' => '/fixed_marker_1/',
+            ],
+        ]));
+
+        // One is missing (null) and second explicitly fails (false) -> MUST return false
+        self::assertFalse($this->verifier->verifyRuleFingerprints($this->tempRoot, [
+            [
+                'relative_path' => 'vendor/magento/module-sample/DoesNotExist.php',
+                'match_type' => CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+                'expected_value' => 'other_marker',
+            ],
+            [
+                'relative_path' => $existingFile,
+                'match_type' => CodeFingerprintVerifier::MATCH_CONTAINS_STRING,
+                'expected_value' => 'missing_patch_token',
+            ],
+        ]));
+    }
+
     private function removeDirectory(string $dir): void
     {
         if (!is_dir($dir)) {

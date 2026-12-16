@@ -3,18 +3,37 @@ declare(strict_types=1);
 
 namespace Kadvora\LockSonar\Model\Feed;
 
+use Kadvora\LockSonar\Model\Security\OutboundUrlGuard;
+use Kadvora\LockSonar\Model\Security\SecretRedactor;
+
 class CurlHttpFetcher implements HttpFetcherInterface
 {
     public const MAX_TIMEOUT_SECONDS = 5;
+    public const MAX_RESPONSE_BYTES = 10485760; // 10 MB
+
+    private readonly OutboundUrlGuard $urlGuard;
+    private readonly SecretRedactor $secretRedactor;
+
+    public function __construct(
+        ?OutboundUrlGuard $urlGuard = null,
+        ?SecretRedactor $secretRedactor = null
+    ) {
+        $this->urlGuard = $urlGuard ?? new OutboundUrlGuard();
+        $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
+    }
 
     /**
      * @inheritDoc
      */
     public function get(string $url, array $headers = [], int $timeoutSeconds = 5): HttpResponse
     {
-        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
-        if (!in_array($scheme, ['http', 'https'], true)) {
-            return new HttpResponse(0, '', 'Unsupported URL scheme.');
+        $validation = $this->urlGuard->validateUrl($url, ['https', 'http'], [80, 443], true);
+        if (!$validation->isValid()) {
+            return new HttpResponse(
+                0,
+                '',
+                $validation->getError() ?? 'Feed URL rejected by SSRF guardrails.'
+            );
         }
 
         $effectiveTimeout = min(max($timeoutSeconds, 1), self::MAX_TIMEOUT_SECONDS);
@@ -24,16 +43,24 @@ class CurlHttpFetcher implements HttpFetcherInterface
         }
 
         $headerLines = ['Accept: application/json, application/octet-stream'];
+        $knownSecrets = [];
         foreach ($headers as $name => $value) {
-            $cleanName = str_replace(["\r", "\n"], '', $name);
-            $cleanValue = str_replace(["\r", "\n"], '', $value);
+            $cleanName = trim(str_replace(["\r", "\n"], '', $name));
+            $cleanValue = trim(str_replace(["\r", "\n"], '', $value));
             if ($cleanName !== '') {
                 $headerLines[] = $cleanName . ': ' . $cleanValue;
+                if (strtolower($cleanName) === 'authorization' && $cleanValue !== '') {
+                    $knownSecrets[] = $cleanValue;
+                }
             }
         }
 
-        curl_setopt_array($handle, [
-            CURLOPT_RETURNTRANSFER => true,
+        $responseBody = '';
+        $sizeLimitExceeded = false;
+        $maxBytes = self::MAX_RESPONSE_BYTES;
+
+        $options = [
+            CURLOPT_RETURNTRANSFER => false,
             CURLOPT_HTTPGET => true,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_MAXREDIRS => 0,
@@ -43,21 +70,51 @@ class CurlHttpFetcher implements HttpFetcherInterface
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_HTTPHEADER => $headerLines,
             CURLOPT_USERAGENT => 'Kadvora-LockSonar/1.0',
-        ]);
+            CURLOPT_WRITEFUNCTION => static function (
+                mixed $ch,
+                string $chunk
+            ) use (&$responseBody, &$sizeLimitExceeded, $maxBytes): int {
+                $chunkLen = strlen($chunk);
+                if (strlen($responseBody) + $chunkLen > $maxBytes) {
+                    $sizeLimitExceeded = true;
+                    return 0;
+                }
+                $responseBody .= $chunk;
+                return $chunkLen;
+            },
+        ];
+
+        if (!$validation->isIpLiteral()) {
+            $resolveEntry = $validation->getCurlResolveEntry();
+            if ($resolveEntry !== '') {
+                $options[CURLOPT_RESOLVE] = [$resolveEntry];
+            }
+        }
 
         if (defined('CURLOPT_PROTOCOLS')) {
-            curl_setopt($handle, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+            $options[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
         }
 
-        $body = curl_exec($handle);
+        curl_setopt_array($handle, $options);
+
+        $executed = curl_exec($handle);
         $curlError = curl_error($handle);
         $statusCode = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-        curl_close($handle);
+        unset($handle);
 
-        if ($body === false || $curlError !== '') {
-            return new HttpResponse($statusCode, '', $curlError !== '' ? $curlError : 'cURL request failed.');
+        if ($sizeLimitExceeded) {
+            return new HttpResponse(
+                $statusCode,
+                '',
+                sprintf('Feed response exceeded maximum allowed size of %d bytes.', self::MAX_RESPONSE_BYTES)
+            );
         }
 
-        return new HttpResponse($statusCode, (string) $body, null);
+        if ($executed === false || $curlError !== '') {
+            $rawError = $curlError !== '' ? $curlError : 'cURL request failed.';
+            return new HttpResponse($statusCode, '', $this->secretRedactor->redact($rawError, $knownSecrets));
+        }
+
+        return new HttpResponse($statusCode, $responseBody, null);
     }
 }

@@ -267,7 +267,7 @@ final class AlertDeduplicatorTest extends TestCase
                 return 0;
             }
 
-            public function saveLastSequence(int $sequence): void
+            public function saveLastSequence(int $sequence, bool $allowReset = false): void
             {
             }
 

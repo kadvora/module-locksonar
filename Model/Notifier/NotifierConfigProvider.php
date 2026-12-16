@@ -50,6 +50,7 @@ class NotifierConfigProvider
 
     public const API_PROVIDER_RESEND = 'resend';
     public const API_PROVIDER_POSTMARK = 'postmark';
+    public const API_PROVIDER_SENDGRID = 'sendgrid';
     public const API_PROVIDER_BREVO = 'brevo';
     public const API_PROVIDER_CUSTOM = 'custom';
 
@@ -212,16 +213,21 @@ class NotifierConfigProvider
     public function getEmailApiProvider(): string
     {
         $provider = strtolower($this->getStringValue(self::XML_PATH_EMAIL_API_PROVIDER));
+        if ($provider === '') {
+            return '';
+        }
+
         return in_array(
             $provider,
             [
                 self::API_PROVIDER_RESEND,
                 self::API_PROVIDER_POSTMARK,
+                self::API_PROVIDER_SENDGRID,
                 self::API_PROVIDER_BREVO,
                 self::API_PROVIDER_CUSTOM,
             ],
             true
-        ) ? $provider : self::API_PROVIDER_RESEND;
+        ) ? $provider : '';
     }
 
     public function getEmailApiEndpoint(): string
@@ -271,7 +277,7 @@ class NotifierConfigProvider
 
     public function getWebhookEndpointUrl(): string
     {
-        return $this->getStringValue(self::XML_PATH_WEBHOOK_ENDPOINT_URL);
+        return $this->decryptIfNeeded($this->getStringValue(self::XML_PATH_WEBHOOK_ENDPOINT_URL));
     }
 
     public function getWebhookHmacSecret(): ?string
@@ -322,6 +328,25 @@ class NotifierConfigProvider
     {
         $value = $this->scopeConfig->getValue($xmlPath);
         return is_scalar($value) ? trim((string) $value) : '';
+    }
+
+    private function decryptIfNeeded(string $raw): string
+    {
+        $trimmed = trim($raw);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        if (str_starts_with(strtolower($trimmed), 'https://') || str_starts_with(strtolower($trimmed), 'http://')) {
+            return $trimmed;
+        }
+
+        try {
+            $decrypted = trim($this->encryptor->decrypt($trimmed));
+            return $decrypted !== '' ? $decrypted : '';
+        } catch (\Throwable) {
+            return '';
+        }
     }
 
     private function getDecryptedValue(string $xmlPath): ?string

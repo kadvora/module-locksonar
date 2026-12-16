@@ -223,10 +223,10 @@
                         <field id="enabled">1</field>
                     </depends>
                 </field>
-                <field id="endpoint_url" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
+                <field id="endpoint_url" translate="label comment" type="obscure" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
                     <label>Webhook Endpoint URL</label>
-                    <validate>validate-url</validate>
-                    <comment>HTTPS webhook endpoint URL. Private loopback/metadata IP targets are rejected by SSRF guardrails.</comment>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment>Encrypted HTTPS webhook endpoint URL. Private, loopback, and cloud metadata IP targets are rejected by SSRF guardrails.</comment>
                     <depends>
                         <field id="enabled">1</field>
                     </depends>

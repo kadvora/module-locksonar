@@ -295,7 +295,7 @@ final class InMemoryPostureStateStorage implements StateStorageInterface
         return 0;
     }
 
-    public function saveLastSequence(int $sequence): void
+    public function saveLastSequence(int $sequence, bool $allowReset = false): void
     {
     }
 

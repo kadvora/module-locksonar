@@ -132,7 +132,7 @@ final class InMemoryStateStorage implements StateStorageInterface
         return $this->sequence;
     }
 
-    public function saveLastSequence(int $sequence): void
+    public function saveLastSequence(int $sequence, bool $allowReset = false): void
     {
         $this->sequence = $sequence;
     }

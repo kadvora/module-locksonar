@@ -9,18 +9,27 @@ use Kadvora\LockSonar\Model\Notifier\DeliveryResult;
 use Kadvora\LockSonar\Model\Notifier\HttpPostClientInterface;
 use Kadvora\LockSonar\Model\Notifier\MessageFormatter;
 use Kadvora\LockSonar\Model\Notifier\NotifierConfigProvider;
+use Kadvora\LockSonar\Model\Security\OutboundUrlGuard;
+use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Psr\Log\LoggerInterface;
 
 class WebhookChannel implements NotificationChannelInterface
 {
     public const CODE = 'webhook';
 
+    private readonly OutboundUrlGuard $urlGuard;
+    private readonly SecretRedactor $secretRedactor;
+
     public function __construct(
         private readonly NotifierConfigProvider $configProvider,
         private readonly MessageFormatter $messageFormatter,
         private readonly HttpPostClientInterface $httpPostClient,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        ?OutboundUrlGuard $urlGuard = null,
+        ?SecretRedactor $secretRedactor = null
     ) {
+        $this->urlGuard = $urlGuard ?? new OutboundUrlGuard();
+        $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
     }
 
     public function getCode(): string
@@ -31,7 +40,12 @@ class WebhookChannel implements NotificationChannelInterface
     public function isEnabled(): bool
     {
         return $this->configProvider->isWebhookEnabled()
-            && $this->isValidHttpsUrl($this->configProvider->getWebhookEndpointUrl());
+            && $this->urlGuard->isSyntacticallyAllowedUrl(
+                $this->configProvider->getWebhookEndpointUrl(),
+                ['https'],
+                [443],
+                false
+            );
     }
 
     public function getRecipientProfile(): string
@@ -69,11 +83,13 @@ class WebhookChannel implements NotificationChannelInterface
     private function dispatchPayload(array $payload, string $eventType): DeliveryResult
     {
         $endpointUrl = $this->configProvider->getWebhookEndpointUrl();
-        if (!$this->isValidHttpsUrl($endpointUrl)) {
+        $validation = $this->urlGuard->validateUrl($endpointUrl, ['https'], [443], false);
+        if (!$validation->isValid()) {
             return new DeliveryResult(
                 self::CODE,
                 false,
-                'Webhook endpoint URL must be a valid HTTPS URL.',
+                'Webhook endpoint URL must be a valid public HTTPS (port 443) URL: '
+                    . ($validation->getError() ?? 'blocked by SSRF guardrails.'),
                 null,
                 $eventType
             );
@@ -120,12 +136,14 @@ class WebhookChannel implements NotificationChannelInterface
 
         $error = $response->getError()
             ?? sprintf('Webhook endpoint returned HTTP %d.', $response->getStatusCode());
-        $safeError = $hmacSecret !== null && $hmacSecret !== ''
-            ? str_replace($hmacSecret, '[REDACTED]', $error)
-            : $error;
+        $safeError = $this->secretRedactor->redact($error, [$hmacSecret], [$endpointUrl]);
 
         $this->logger->error(
-            sprintf('[LockSonar] Webhook delivery failed: %s', $safeError)
+            sprintf(
+                '[LockSonar] Webhook delivery failed (%s): %s',
+                $this->secretRedactor->redactUrl($endpointUrl),
+                $safeError
+            )
         );
 
         return new DeliveryResult(
@@ -135,17 +153,5 @@ class WebhookChannel implements NotificationChannelInterface
             $statusCode,
             $eventType
         );
-    }
-
-    private function isValidHttpsUrl(string $url): bool
-    {
-        if ($url === '' || filter_var($url, FILTER_VALIDATE_URL) === false) {
-            return false;
-        }
-
-        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
-        $host = trim((string) parse_url($url, PHP_URL_HOST));
-
-        return $scheme === 'https' && $host !== '';
     }
 }

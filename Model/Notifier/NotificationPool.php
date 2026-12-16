@@ -6,6 +6,7 @@ namespace Kadvora\LockSonar\Model\Notifier;
 use Kadvora\LockSonar\Api\Data\ScanSnapshot;
 use Kadvora\LockSonar\Api\NotificationChannelInterface;
 use Kadvora\LockSonar\Api\NotificationDispatcherInterface;
+use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Psr\Log\LoggerInterface;
 
 class NotificationPool implements NotificationDispatcherInterface
@@ -13,16 +14,21 @@ class NotificationPool implements NotificationDispatcherInterface
     /** @var array<string, NotificationChannelInterface> */
     private array $channels = [];
 
+    private readonly SecretRedactor $secretRedactor;
+
     /**
      * @param AlertDeduplicator $deduplicator
      * @param LoggerInterface $logger
      * @param array<int|string, NotificationChannelInterface> $channels
+     * @param SecretRedactor|null $secretRedactor
      */
     public function __construct(
         private readonly AlertDeduplicator $deduplicator,
         private readonly LoggerInterface $logger,
-        array $channels = []
+        array $channels = [],
+        ?SecretRedactor $secretRedactor = null
     ) {
+        $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
         foreach ($channels as $channel) {
             if ($channel instanceof NotificationChannelInterface) {
                 $this->channels[strtolower($channel->getCode())] = $channel;
@@ -52,17 +58,18 @@ class NotificationPool implements NotificationDispatcherInterface
             try {
                 $result = $channel->send($snapshot, $eventType, $channel->getRecipientProfile());
             } catch (\Throwable $exception) {
+                $safeMessage = $this->secretRedactor->redact($exception->getMessage());
                 $this->logger->error(
                     sprintf(
                         '[LockSonar] Unhandled exception in notification channel "%s": %s',
                         $code,
-                        $exception->getMessage()
+                        $safeMessage
                     )
                 );
                 $result = new DeliveryResult(
                     $code,
                     false,
-                    'Channel threw an unexpected exception: ' . $exception->getMessage(),
+                    'Channel threw an unexpected exception: ' . $safeMessage,
                     null,
                     $eventType
                 );
@@ -107,18 +114,19 @@ class NotificationPool implements NotificationDispatcherInterface
         try {
             $result = $this->channels[$normalizedCode]->sendTest();
         } catch (\Throwable $exception) {
+            $safeMessage = $this->secretRedactor->redact($exception->getMessage());
             $this->logger->error(
                 sprintf(
                     '[LockSonar] Test alert failed on channel "%s": %s',
                     $normalizedCode,
-                    $exception->getMessage()
+                    $safeMessage
                 )
             );
 
             return new DeliveryResult(
                 $normalizedCode,
                 false,
-                'Test alert failed with an unexpected error: ' . $exception->getMessage(),
+                'Test alert failed with an unexpected error: ' . $safeMessage,
                 null,
                 DeliveryResult::EVENT_TEST_ALERT
             );

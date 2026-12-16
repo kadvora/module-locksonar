@@ -9,6 +9,7 @@ use Kadvora\LockSonar\Model\Notifier\DeliveryResult;
 use Kadvora\LockSonar\Model\Notifier\HttpPostClientInterface;
 use Kadvora\LockSonar\Model\Notifier\MessageFormatter;
 use Kadvora\LockSonar\Model\Notifier\NotifierConfigProvider;
+use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Psr\Log\LoggerInterface;
 
 class TelegramChannel implements NotificationChannelInterface
@@ -16,12 +17,16 @@ class TelegramChannel implements NotificationChannelInterface
     public const CODE = 'telegram';
     private const API_BASE_URL = 'https://api.telegram.org';
 
+    private readonly SecretRedactor $secretRedactor;
+
     public function __construct(
         private readonly NotifierConfigProvider $configProvider,
         private readonly MessageFormatter $messageFormatter,
         private readonly HttpPostClientInterface $httpPostClient,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        ?SecretRedactor $secretRedactor = null
     ) {
+        $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
     }
 
     public function getCode(): string
@@ -72,11 +77,11 @@ class TelegramChannel implements NotificationChannelInterface
             );
         }
 
-        if (preg_match('/[\r\n\s\/]/', $botToken) === 1) {
+        if (preg_match('/^[0-9]+:[A-Za-z0-9_-]+$/', $botToken) !== 1) {
             return new DeliveryResult(
                 self::CODE,
                 false,
-                'Telegram bot token contains invalid characters.',
+                'Telegram bot token format is invalid.',
                 null,
                 $eventType
             );
@@ -111,7 +116,7 @@ class TelegramChannel implements NotificationChannelInterface
             $decoded = json_decode($response->getBody(), true);
             if (is_array($decoded) && array_key_exists('ok', $decoded) && $decoded['ok'] === false) {
                 $description = is_string($decoded['description'] ?? null)
-                    ? $this->scrubToken($decoded['description'], $botToken)
+                    ? $this->secretRedactor->redact($decoded['description'], [$botToken])
                     : 'Telegram API rejected message.';
                 $this->logger->error(
                     sprintf('[LockSonar] Telegram API rejected message: %s', $description)
@@ -131,7 +136,7 @@ class TelegramChannel implements NotificationChannelInterface
 
         $rawError = $response->getError()
             ?? sprintf('Telegram API returned HTTP %d.', $response->getStatusCode());
-        $safeError = $this->scrubToken($rawError, $botToken);
+        $safeError = $this->secretRedactor->redact($rawError, [$botToken]);
 
         $this->logger->error(
             sprintf('[LockSonar] Telegram delivery failed: %s', $safeError)
@@ -144,12 +149,5 @@ class TelegramChannel implements NotificationChannelInterface
             $statusCode,
             $eventType
         );
-    }
-
-    private function scrubToken(string $text, string $botToken): string
-    {
-        $scrubbed = str_replace($botToken, '[REDACTED]', $text);
-        $replaced = preg_replace('/bot[0-9A-Za-z:_-]+/i', 'bot[REDACTED]', $scrubbed);
-        return is_string($replaced) ? $replaced : $scrubbed;
     }
 }

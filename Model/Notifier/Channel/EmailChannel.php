@@ -11,6 +11,8 @@ use Kadvora\LockSonar\Model\Notifier\MagentoNativeMailSender;
 use Kadvora\LockSonar\Model\Notifier\MessageFormatter;
 use Kadvora\LockSonar\Model\Notifier\NotifierConfigProvider;
 use Kadvora\LockSonar\Model\Notifier\SmtpClient;
+use Kadvora\LockSonar\Model\Security\OutboundUrlGuard;
+use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Psr\Log\LoggerInterface;
 
 class EmailChannel implements NotificationChannelInterface
@@ -20,8 +22,12 @@ class EmailChannel implements NotificationChannelInterface
     private const PROVIDER_ENDPOINTS = [
         NotifierConfigProvider::API_PROVIDER_RESEND => 'https://api.resend.com/emails',
         NotifierConfigProvider::API_PROVIDER_POSTMARK => 'https://api.postmarkapp.com/email',
+        NotifierConfigProvider::API_PROVIDER_SENDGRID => 'https://api.sendgrid.com/v3/mail/send',
         NotifierConfigProvider::API_PROVIDER_BREVO => 'https://api.brevo.com/v3/smtp/email',
     ];
+
+    private readonly OutboundUrlGuard $urlGuard;
+    private readonly SecretRedactor $secretRedactor;
 
     public function __construct(
         private readonly NotifierConfigProvider $configProvider,
@@ -29,8 +35,12 @@ class EmailChannel implements NotificationChannelInterface
         private readonly HttpPostClientInterface $httpPostClient,
         private readonly SmtpClient $smtpClient,
         private readonly MagentoNativeMailSender $nativeMailSender,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        ?OutboundUrlGuard $urlGuard = null,
+        ?SecretRedactor $secretRedactor = null
     ) {
+        $this->urlGuard = $urlGuard ?? new OutboundUrlGuard();
+        $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
     }
 
     public function getCode(): string
@@ -154,14 +164,15 @@ class EmailChannel implements NotificationChannelInterface
                 $eventType
             );
         } catch (\Throwable $exception) {
+            $safeMessage = $this->secretRedactor->redact($exception->getMessage());
             $this->logger->error(
-                sprintf('[LockSonar] Email (magento_native) delivery failed: %s', $exception->getMessage())
+                sprintf('[LockSonar] Email (magento_native) delivery failed: %s', $safeMessage)
             );
 
             return new DeliveryResult(
                 self::CODE,
                 false,
-                'Magento native email transport failed: ' . $exception->getMessage(),
+                'Magento native email transport failed: ' . $safeMessage,
                 null,
                 $eventType
             );
@@ -182,15 +193,39 @@ class EmailChannel implements NotificationChannelInterface
     ): DeliveryResult {
         $provider = $this->configProvider->getEmailApiProvider();
         $configuredEndpoint = $this->configProvider->getEmailApiEndpoint();
-        $endpoint = $configuredEndpoint !== ''
-            ? $configuredEndpoint
-            : (self::PROVIDER_ENDPOINTS[$provider] ?? '');
 
-        if (!$this->isValidHttpsPort443Endpoint($endpoint)) {
+        $supportedProviders = [
+            NotifierConfigProvider::API_PROVIDER_RESEND,
+            NotifierConfigProvider::API_PROVIDER_POSTMARK,
+            NotifierConfigProvider::API_PROVIDER_SENDGRID,
+            NotifierConfigProvider::API_PROVIDER_BREVO,
+            NotifierConfigProvider::API_PROVIDER_CUSTOM,
+        ];
+        if (!in_array($provider, $supportedProviders, true)) {
             return new DeliveryResult(
                 self::CODE,
                 false,
-                'Standalone Email API endpoint must be a valid HTTPS (port 443) URL.',
+                'Unsupported or unconfigured standalone email API provider. No credentials were transmitted.',
+                null,
+                $eventType
+            );
+        }
+
+        if ($provider === NotifierConfigProvider::API_PROVIDER_CUSTOM) {
+            $endpoint = $configuredEndpoint;
+        } else {
+            $endpoint = $configuredEndpoint !== ''
+                ? $configuredEndpoint
+                : self::PROVIDER_ENDPOINTS[$provider];
+        }
+
+        $validation = $this->urlGuard->validateUrl($endpoint, ['https'], [443], false);
+        if (!$validation->isValid()) {
+            return new DeliveryResult(
+                self::CODE,
+                false,
+                'Standalone Email API endpoint must be a valid public HTTPS (port 443) URL: '
+                    . ($validation->getError() ?? 'blocked by SSRF guardrails.'),
                 null,
                 $eventType
             );
@@ -229,6 +264,33 @@ class EmailChannel implements NotificationChannelInterface
                 'TextBody' => $plainBody,
                 'MessageStream' => 'outbound',
             ];
+        } elseif ($provider === NotifierConfigProvider::API_PROVIDER_SENDGRID) {
+            $headers['Authorization'] = 'Bearer ' . (string) $apiKey;
+            $payload = [
+                'personalizations' => [
+                    [
+                        'to' => array_map(
+                            static fn (string $email): array => ['email' => $email],
+                            $recipients
+                        ),
+                    ],
+                ],
+                'from' => [
+                    'email' => $fromEmail,
+                    'name' => $fromName,
+                ],
+                'subject' => $subject,
+                'content' => [
+                    [
+                        'type' => 'text/plain',
+                        'value' => $plainBody,
+                    ],
+                    [
+                        'type' => 'text/html',
+                        'value' => $htmlBody,
+                    ],
+                ],
+            ];
         } elseif ($provider === NotifierConfigProvider::API_PROVIDER_BREVO) {
             $headers['api-key'] = (string) $apiKey;
             $payload = [
@@ -244,7 +306,7 @@ class EmailChannel implements NotificationChannelInterface
                 'htmlContent' => $htmlBody,
                 'textContent' => $plainBody,
             ];
-        } else {
+        } elseif ($provider === NotifierConfigProvider::API_PROVIDER_CUSTOM) {
             if ($apiKey !== null && $apiKey !== '') {
                 $headers['Authorization'] = 'Bearer ' . $apiKey;
             }
@@ -258,6 +320,14 @@ class EmailChannel implements NotificationChannelInterface
                 'html' => $htmlBody,
                 'text' => $plainBody,
             ];
+        } else {
+            return new DeliveryResult(
+                self::CODE,
+                false,
+                'Unsupported standalone email API provider. No credentials were transmitted.',
+                null,
+                $eventType
+            );
         }
 
         try {
@@ -265,7 +335,7 @@ class EmailChannel implements NotificationChannelInterface
                 $payload,
                 JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
             );
-        } catch (\Throwable $exception) {
+        } catch (\Throwable) {
             return new DeliveryResult(
                 self::CODE,
                 false,
@@ -288,9 +358,9 @@ class EmailChannel implements NotificationChannelInterface
             );
         }
 
-        $errorMessage = $this->scrubSecret(
+        $errorMessage = $this->secretRedactor->redact(
             $response->getError() ?? sprintf('HTTP %d from %s API.', $response->getStatusCode(), $provider),
-            $apiKey
+            [$apiKey]
         );
         $this->logger->error(
             sprintf('[LockSonar] Email (standalone_api:%s) delivery failed: %s', $provider, $errorMessage)
@@ -347,7 +417,10 @@ class EmailChannel implements NotificationChannelInterface
                 $eventType
             );
         } catch (\Throwable $exception) {
-            $safeMessage = $this->scrubSecret($exception->getMessage(), $dsn);
+            $safeMessage = $this->secretRedactor->redact(
+                $exception->getMessage(),
+                $this->secretRedactor->extractDsnSecrets($dsn)
+            );
             $this->logger->error(
                 sprintf('[LockSonar] Email (standalone_smtp) delivery failed: %s', $safeMessage)
             );
@@ -360,32 +433,5 @@ class EmailChannel implements NotificationChannelInterface
                 $eventType
             );
         }
-    }
-
-    private function isValidHttpsPort443Endpoint(string $url): bool
-    {
-        if ($url === '' || filter_var($url, FILTER_VALIDATE_URL) === false) {
-            return false;
-        }
-
-        $parts = parse_url($url);
-        if (!is_array($parts)) {
-            return false;
-        }
-
-        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
-        $host = trim((string) ($parts['host'] ?? ''));
-        $port = isset($parts['port']) ? (int) $parts['port'] : 443;
-
-        return $scheme === 'https' && $host !== '' && $port === 443;
-    }
-
-    private function scrubSecret(string $message, ?string $secret): string
-    {
-        if ($secret === null || $secret === '') {
-            return $message;
-        }
-
-        return str_replace($secret, '[REDACTED]', $message);
     }
 }

@@ -252,6 +252,74 @@ final class MessageFormatterTest extends TestCase
         }
     }
 
+    public function testTelegramHtmlTruncationPreservesValidUtf8AndBalancedHtmlTagsWith30LongFindings(): void
+    {
+        $formatter = new MessageFormatter();
+        $findings = [];
+        for ($i = 1; $i <= 30; $i++) {
+            $findings[] = new Finding(
+                sprintf('LSN-2026-%04d', $i),
+                sprintf('APSB26-%03d', $i),
+                sprintf('Vulnerabilidad crítica #%d con acentos ñ € — descripción extensa %s', $i, str_repeat('detalle técnico ', 12)),
+                'core',
+                Finding::SEVERITY_CRITICAL,
+                9.8,
+                'P1',
+                [sprintf('CVE-2026-%05d', 40000 + $i)],
+                Finding::STATUS_ACTIVE_EXPOSURE,
+                true,
+                '2026-09-01',
+                true,
+                true,
+                'PATCH_AVAILABLE',
+                $i,
+                [sprintf('MDVA-%05d', 50000 + $i)],
+                [],
+                ['Magento_Checkout', 'Magento_Webapi'],
+                [
+                    ['layer' => 'waf', 'description' => 'Bloquear rutas sensibles con inspección UTF-8 — regla #' . $i . ' ' . str_repeat('mitigación ', 10)],
+                ],
+                ['Desactivar caché no mitiga esta exposición crítica #' . $i . ' ' . str_repeat('advertencia ', 8)],
+                true,
+                ['Rotar claves de integración tras remediación'],
+                ['https://helpx.adobe.com/security/products/magento/apsb26-001.html'],
+                'code-fingerprint',
+                '2026-12-01T00:00:00Z',
+                15
+            );
+        }
+
+        $snapshot = new ScanSnapshot(
+            '2026-12-16T02:00:00+00:00',
+            ScanSnapshot::STATUS_CRITICAL_EXPOSURE,
+            new EnvironmentProfile(EnvironmentProfile::DIST_MAGENTO_OPEN_SOURCE, '2.4.9', '2.4.9', '8.4.28'),
+            new FeedMetadata('1.0.0', 'locksonar-community-v1', '2026-12-16T01:00:00Z', 105, true, false, '2026-12-16T02:00:00Z'),
+            $findings,
+            []
+        );
+
+        $telegramHtml = $formatter->formatTelegramHtml(
+            $snapshot,
+            AlertDeduplicator::EVENT_SECURITY_ALERT,
+            MessageFormatter::PROFILE_TECHNICAL
+        );
+
+        self::assertTrue(mb_check_encoding($telegramHtml, 'UTF-8'), 'Truncated Telegram HTML must remain valid UTF-8.');
+        self::assertLessThanOrEqual(3900, mb_strlen($telegramHtml, 'UTF-8'));
+        self::assertStringContainsString('more findings; open LockSonar Dashboard for full details)', $telegramHtml);
+
+        // Verify all Telegram HTML tags (<b>, <code>, <i>) are strictly balanced
+        foreach (['b', 'code', 'i'] as $tag) {
+            $openCount = preg_match_all('/<' . $tag . '>/', $telegramHtml);
+            $closeCount = preg_match_all('/<\/' . $tag . '>/', $telegramHtml);
+            self::assertSame(
+                $openCount,
+                $closeCount,
+                sprintf('Unbalanced <%s> tags in truncated Telegram HTML.', $tag)
+            );
+        }
+    }
+
     private function createRichSnapshot(): ScanSnapshot
     {
         $critical = new Finding(

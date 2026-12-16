@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Kadvora\LockSonar\Controller\Adminhtml\Alert;
 
 use Kadvora\LockSonar\Api\NotificationDispatcherInterface;
+use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Magento\Backend\App\Action;
 use Magento\Backend\App\Action\Context;
 use Magento\Framework\App\Action\HttpPostActionInterface;
@@ -23,14 +24,18 @@ class Test extends Action implements HttpPostActionInterface
         'cloud_relay',
     ];
 
+    private readonly SecretRedactor $secretRedactor;
+
     public function __construct(
         Context $context,
         private readonly JsonFactory $resultJsonFactory,
         private readonly FormKeyValidator $formKeyValidator,
         private readonly NotificationDispatcherInterface $notificationDispatcher,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        ?SecretRedactor $secretRedactor = null
     ) {
         parent::__construct($context);
+        $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
     }
 
     public function execute(): ResultInterface
@@ -60,16 +65,23 @@ class Test extends Action implements HttpPostActionInterface
 
         try {
             $delivery = $this->notificationDispatcher->sendTestAlert($channel);
+            $safeMessage = $delivery->isSuccess()
+                ? $delivery->getMessage()
+                : $this->secretRedactor->redact($delivery->getMessage());
 
             return $result->setData([
                 'success' => $delivery->isSuccess(),
                 'channel' => $delivery->getChannel(),
-                'message' => $delivery->getMessage(),
+                'message' => $safeMessage,
                 'http_status' => $delivery->getHttpStatus(),
             ]);
         } catch (\Throwable $exception) {
             $this->logger->error(
-                sprintf('[LockSonar] Test alert dispatch error (%s): %s', $channel, $exception->getMessage())
+                sprintf(
+                    '[LockSonar] Test alert dispatch error (%s): %s',
+                    $channel,
+                    $this->secretRedactor->redact($exception->getMessage())
+                )
             );
             $result->setHttpResponseCode(500);
             return $result->setData([

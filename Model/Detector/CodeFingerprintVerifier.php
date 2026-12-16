@@ -51,9 +51,12 @@ class CodeFingerprintVerifier
     /**
      * Evaluates a list of file_fingerprints for a branch rule.
      *
+     * Requires ALL fingerprints to match cleanly (0 failed and 0 inconclusive) before returning true,
+     * preventing false negatives when a target file is missing or unreadable.
+     *
      * @param string $projectRoot
      * @param list<array{relative_path?: mixed, match_type?: mixed, expected_value?: mixed}> $fileFingerprints
-     * @return bool|null true if all fingerprints match, false if at least one fails, null if none evaluated
+     * @return bool|null true if every fingerprint matches (0 inconclusive), false if any fails, null otherwise
      */
     public function verifyRuleFingerprints(string $projectRoot, array $fileFingerprints): ?bool
     {
@@ -62,17 +65,20 @@ class CodeFingerprintVerifier
         }
 
         $evaluated = 0;
+        $inconclusive = 0;
         foreach ($fileFingerprints as $fp) {
             $relativePath = is_string($fp['relative_path'] ?? null) ? $fp['relative_path'] : '';
             $matchType = is_string($fp['match_type'] ?? null) ? $fp['match_type'] : '';
             $expectedValue = is_string($fp['expected_value'] ?? null) ? $fp['expected_value'] : '';
 
             if ($relativePath === '' || $matchType === '') {
+                $inconclusive++;
                 continue;
             }
 
             $result = $this->verifySingle($projectRoot, $relativePath, $matchType, $expectedValue);
             if ($result === null) {
+                $inconclusive++;
                 continue;
             }
 
@@ -82,7 +88,11 @@ class CodeFingerprintVerifier
             }
         }
 
-        return $evaluated > 0 ? true : null;
+        if ($inconclusive > 0 || $evaluated === 0) {
+            return null;
+        }
+
+        return true;
     }
 
     /**

@@ -9,18 +9,27 @@ use Kadvora\LockSonar\Model\Notifier\DeliveryResult;
 use Kadvora\LockSonar\Model\Notifier\HttpPostClientInterface;
 use Kadvora\LockSonar\Model\Notifier\MessageFormatter;
 use Kadvora\LockSonar\Model\Notifier\NotifierConfigProvider;
+use Kadvora\LockSonar\Model\Security\OutboundUrlGuard;
+use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Psr\Log\LoggerInterface;
 
 class CloudRelayChannel implements NotificationChannelInterface
 {
     public const CODE = 'cloud_relay';
 
+    private readonly OutboundUrlGuard $urlGuard;
+    private readonly SecretRedactor $secretRedactor;
+
     public function __construct(
         private readonly NotifierConfigProvider $configProvider,
         private readonly MessageFormatter $messageFormatter,
         private readonly HttpPostClientInterface $httpPostClient,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        ?OutboundUrlGuard $urlGuard = null,
+        ?SecretRedactor $secretRedactor = null
     ) {
+        $this->urlGuard = $urlGuard ?? new OutboundUrlGuard();
+        $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
     }
 
     public function getCode(): string
@@ -31,7 +40,12 @@ class CloudRelayChannel implements NotificationChannelInterface
     public function isEnabled(): bool
     {
         return $this->configProvider->isCloudRelayEnabled()
-            && $this->isValidHttpsUrl($this->configProvider->getCloudRelayEndpointUrl())
+            && $this->urlGuard->isSyntacticallyAllowedUrl(
+                $this->configProvider->getCloudRelayEndpointUrl(),
+                ['https'],
+                [443],
+                false
+            )
             && $this->configProvider->getCloudRelayApiKey() !== null;
     }
 
@@ -78,11 +92,13 @@ class CloudRelayChannel implements NotificationChannelInterface
         string $eventType
     ): DeliveryResult {
         $endpointUrl = $this->configProvider->getCloudRelayEndpointUrl();
-        if (!$this->isValidHttpsUrl($endpointUrl)) {
+        $validation = $this->urlGuard->validateUrl($endpointUrl, ['https'], [443], false);
+        if (!$validation->isValid()) {
             return new DeliveryResult(
                 self::CODE,
                 false,
-                'Cloud Relay endpoint URL must be a valid HTTPS URL.',
+                'Cloud Relay endpoint URL must be a valid public HTTPS (port 443) URL: '
+                    . ($validation->getError() ?? 'blocked by SSRF guardrails.'),
                 null,
                 $eventType
             );
@@ -149,7 +165,7 @@ class CloudRelayChannel implements NotificationChannelInterface
 
         $rawError = $response->getError()
             ?? sprintf('Cloud Relay endpoint returned HTTP %d.', $response->getStatusCode());
-        $safeError = str_replace($apiKey, '[REDACTED]', $rawError);
+        $safeError = $this->secretRedactor->redact($rawError, [$apiKey], [$endpointUrl]);
 
         $this->logger->error(
             sprintf('[LockSonar] Cloud Relay delivery failed: %s', $safeError)
@@ -162,17 +178,5 @@ class CloudRelayChannel implements NotificationChannelInterface
             $statusCode,
             $eventType
         );
-    }
-
-    private function isValidHttpsUrl(string $url): bool
-    {
-        if ($url === '' || filter_var($url, FILTER_VALIDATE_URL) === false) {
-            return false;
-        }
-
-        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
-        $host = trim((string) parse_url($url, PHP_URL_HOST));
-
-        return $scheme === 'https' && $host !== '';
     }
 }

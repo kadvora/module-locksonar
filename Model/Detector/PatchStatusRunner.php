@@ -44,7 +44,10 @@ class PatchStatusRunner
             2 => ['pipe', 'w'],
         ];
 
-        $command = [PHP_BINARY, $realBinary, '--format=json'];
+        $phpCli = $this->resolvePhpCliBinary();
+        $command = $phpCli !== null
+            ? [$phpCli, $realBinary, '--format=json']
+            : [$realBinary, '--format=json'];
         $process = @proc_open($command, $descriptors, $pipes, $realRoot);
         if (!is_resource($process)) {
             $this->logger->warning('[LockSonar] Unable to start patch-status process.');
@@ -185,6 +188,30 @@ class PatchStatusRunner
             'missing' => array_values(array_unique($missing)),
             'error' => null,
         ];
+    }
+
+    /**
+     * Resolves a PHP CLI executable safe under both CLI and PHP-FPM SAPIs.
+     */
+    private function resolvePhpCliBinary(): ?string
+    {
+        if (PHP_SAPI === 'cli' && PHP_BINARY !== '' && is_file(PHP_BINARY) && is_executable(PHP_BINARY)) {
+            return PHP_BINARY;
+        }
+
+        $candidates = [
+            PHP_BINDIR . DIRECTORY_SEPARATOR . 'php',
+            '/usr/local/bin/php',
+            '/usr/bin/php',
+        ];
+
+        foreach ($candidates as $candidate) {
+            if ($candidate !== '' && is_file($candidate) && is_executable($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     /**

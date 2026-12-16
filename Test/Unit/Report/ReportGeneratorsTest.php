@@ -150,6 +150,77 @@ final class ReportGeneratorsTest extends TestCase
         $this->assertNoForbiddenCommands($html);
     }
 
+    public function testReportGeneratorsSanitizeForbiddenCommandsAndExposeValidStylesheetSha256(): void
+    {
+        $dirtyFinding = new Finding(
+            'dirty-1',
+            'APSB26-DIRTY',
+            'Fix via composer update or patch -p1 immediately',
+            'core',
+            Finding::SEVERITY_CRITICAL,
+            9.5,
+            'P1',
+            ['CVE-2026-99999'],
+            Finding::STATUS_ACTIVE_EXPOSURE,
+            true,
+            '2026-01-01',
+            true,
+            true,
+            'PATCH_AVAILABLE',
+            1,
+            ['MDVA-99999'],
+            [],
+            ['Magento_Webapi'],
+            [
+                ['layer' => 'waf', 'description' => 'Do not run git apply or composer require in production.'],
+            ],
+            ['Running setup:upgrade will not close this hole.'],
+            true,
+            ['Avoid composer update during incident triage.'],
+            ['https://helpx.adobe.com/security/products/magento/apsb26-dirty.html'],
+            'branch-rule',
+            '2026-05-01T00:00:00Z',
+            1
+        );
+
+        $snapshot = new ScanSnapshot(
+            '2026-05-01T10:00:00Z',
+            ScanSnapshot::STATUS_CRITICAL_EXPOSURE,
+            new EnvironmentProfile(EnvironmentProfile::DIST_MAGENTO_OPEN_SOURCE, '2.4.9', '2.4.9', '8.4.28'),
+            new FeedMetadata('1.0.0', 'locksonar-community-v1', '2026-05-01T09:00:00Z', 100, true, false, '2026-05-01T10:00:00Z'),
+            [$dirtyFinding],
+            [
+                new PostureResult(
+                    'deploy_mode',
+                    'Deploy Mode',
+                    PostureResult::STATUS_FAIL,
+                    'PCI-DSS 4.0',
+                    'Never execute setup:upgrade or patch -p1 directly.',
+                    'Avoid composer require and git apply on live webheads.'
+                ),
+            ]
+        );
+
+        $briefGen = new TechnicalBriefGenerator();
+        $execGen = new ExecutiveReportGenerator();
+
+        $md = $briefGen->generateMarkdown($snapshot, 'Store');
+        $json = $briefGen->generateJson($snapshot, 'Store');
+        $html = $execGen->generateHtml($snapshot, 'Store');
+
+        $this->assertNoForbiddenCommands($md);
+        $this->assertNoForbiddenCommands($json);
+        $this->assertNoForbiddenCommands($html);
+
+        // Verify ExecutiveReportGenerator::getStylesheetSha256() matches the embedded <style> block exactly
+        self::assertMatchesRegularExpression('/<style>(.*?)<\/style>/s', $html);
+        preg_match('/<style>(.*?)<\/style>/s', $html, $matches);
+        self::assertSame(
+            base64_encode(hash('sha256', $matches[1], true)),
+            $execGen->getStylesheetSha256()
+        );
+    }
+
     private function createRichSnapshot(): ScanSnapshot
     {
         $findingSecond = new Finding(

@@ -9,9 +9,25 @@ use Kadvora\LockSonar\Api\Data\ScanSnapshot;
 
 final class ExecutiveReportGenerator
 {
+    /**
+     * Deployment/patching command patterns strictly prohibited by Scope OUT.
+     */
+    private const FORBIDDEN_COMMAND_PATTERNS = [
+        '/\bcomposer\s+update\b/i',
+        '/\bcomposer\s+require\b/i',
+        '/\bpatch\s+-p1\b/i',
+        '/\bgit\s+apply\b/i',
+        '/\bsetup:upgrade\b/i',
+    ];
+
+    public function getStylesheetSha256(): string
+    {
+        return base64_encode(hash('sha256', $this->getStylesheet(), true));
+    }
+
     public function generateHtml(ScanSnapshot $snapshot, string $storeLabel = 'Magento Store'): string
     {
-        $label = trim($storeLabel) !== '' ? trim($storeLabel) : 'Magento Store';
+        $label = $this->sanitizeDynamicText(trim($storeLabel) !== '' ? trim($storeLabel) : 'Magento Store');
         $env = $snapshot->getEnvironment();
         $feed = $snapshot->getFeed();
         $findings = $snapshot->getFindings();
@@ -203,14 +219,14 @@ final class ExecutiveReportGenerator
                         : 'Coordinate remediation per official vendor bulletin.'));
 
             $rows[] = '          <tr>' . "\n"
-                . '            <td><strong>' . $this->e($finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId()) . '</strong><br><span class="muted">' . $this->e($cves) . '</span></td>' . "\n"
-                . '            <td><div>' . $this->e($this->sanitizeServerPaths($finding->getTitle())) . '</div>'
+                . '            <td><strong>' . $this->e($this->sanitizeDynamicText($finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId())) . '</strong><br><span class="muted">' . $this->e($this->sanitizeDynamicText($cves)) . '</span></td>' . "\n"
+                . '            <td><div>' . $this->e($this->sanitizeDynamicText($finding->getTitle())) . '</div>'
                 . ($flags !== [] ? '<div class="flag-row">' . implode(' ', $flags) . '</div>' : '')
                 . '</td>' . "\n"
                 . '            <td><span class="badge ' . $severityClass . '">' . $this->e($finding->getSeverity()) . '</span></td>' . "\n"
                 . '            <td><span class="badge ' . $statusClass . '">' . $this->e($this->formatStatusLabel($finding->getStatus())) . '</span></td>' . "\n"
                 . '            <td>' . $this->e($exposure) . '</td>' . "\n"
-                . '            <td>' . $this->e($this->sanitizeServerPaths($remediationNote)) . '</td>' . "\n"
+                . '            <td>' . $this->e($this->sanitizeDynamicText($remediationNote)) . '</td>' . "\n"
                 . '          </tr>';
         }
 
@@ -249,10 +265,10 @@ final class ExecutiveReportGenerator
             };
 
             $rows[] = '          <tr>' . "\n"
-                . '            <td><strong>' . $this->e($result->getTitle()) . '</strong><br><span class="muted">' . $this->e($result->getPciReference()) . '</span></td>' . "\n"
+                . '            <td><strong>' . $this->e($this->sanitizeDynamicText($result->getTitle())) . '</strong><br><span class="muted">' . $this->e($this->sanitizeDynamicText($result->getPciReference())) . '</span></td>' . "\n"
                 . '            <td><span class="badge ' . $badgeClass . '">' . $this->e($result->getStatus()) . '</span></td>' . "\n"
-                . '            <td>' . $this->e($this->sanitizeServerPaths($result->getSummary())) . '</td>' . "\n"
-                . '            <td>' . $this->e($this->sanitizeServerPaths($result->getRemediation())) . '</td>' . "\n"
+                . '            <td>' . $this->e($this->sanitizeDynamicText($result->getSummary())) . '</td>' . "\n"
+                . '            <td>' . $this->e($this->sanitizeDynamicText($result->getRemediation())) . '</td>' . "\n"
                 . '          </tr>';
         }
 
@@ -282,7 +298,7 @@ final class ExecutiveReportGenerator
 
         $items = [];
         foreach ($errors as $error) {
-            $items[] = '        <li>' . $this->e($this->sanitizeServerPaths($error)) . '</li>';
+            $items[] = '        <li>' . $this->e($this->sanitizeDynamicText($error)) . '</li>';
         }
 
         return '    <section class="warning-box">' . "\n"
@@ -301,6 +317,19 @@ final class ExecutiveReportGenerator
             Finding::STATUS_PATCHED => 'PATCHED',
             default => $status,
         };
+    }
+
+    private function sanitizeDynamicText(string $text): string
+    {
+        $sanitized = $this->sanitizeServerPaths($text);
+        foreach (self::FORBIDDEN_COMMAND_PATTERNS as $pattern) {
+            $replaced = preg_replace($pattern, '[deployment-action-redacted]', $sanitized);
+            if (is_string($replaced)) {
+                $sanitized = $replaced;
+            }
+        }
+
+        return $sanitized;
     }
 
     private function sanitizeServerPaths(string $text): string

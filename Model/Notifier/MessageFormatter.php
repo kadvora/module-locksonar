@@ -93,16 +93,9 @@ class MessageFormatter
     public function formatTelegramHtml(ScanSnapshot $snapshot, string $eventType, string $profile): string
     {
         $normalizedProfile = $this->normalizeProfile($profile);
-        $html = $normalizedProfile === self::PROFILE_EXECUTIVE
+        return $normalizedProfile === self::PROFILE_EXECUTIVE
             ? $this->buildExecutiveTelegramHtml($snapshot, $eventType)
             : $this->buildTechnicalTelegramHtml($snapshot, $eventType);
-
-        $sanitized = $this->sanitizeText($html);
-        if (strlen($sanitized) <= self::TELEGRAM_MAX_LENGTH) {
-            return $sanitized;
-        }
-
-        return rtrim(substr($sanitized, 0, self::TELEGRAM_MAX_LENGTH - 32)) . "\n... (truncated)";
     }
 
     /**
@@ -642,10 +635,11 @@ class MessageFormatter
         $postureAlerts = $this->getPostureAlerts($snapshot);
         $env = $snapshot->getEnvironment();
 
-        $lines = [
-            '<b>LockSonar Security Alert</b> (<code>' . $this->escapeHtml($eventType) . '</code>)',
+        $headerLines = [
+            '<b>LockSonar Security Alert</b> (<code>' . $this->escapeHtml($this->sanitizeText($eventType)) . '</code>)',
             'Status: <b>' . $this->escapeHtml($snapshot->getOverallStatus()) . '</b>',
-            'Stack: <code>' . $this->escapeHtml($env->getDistribution() . ' ' . $env->getBaseVersion()) . '</code> | PHP <code>' . $this->escapeHtml($env->getPhpVersion()) . '</code>',
+            'Stack: <code>' . $this->escapeHtml($this->truncateUtf8($this->sanitizeText($env->getDistribution() . ' ' . $env->getBaseVersion()), 120))
+                . '</code> | PHP <code>' . $this->escapeHtml($this->truncateUtf8($env->getPhpVersion(), 32)) . '</code>',
             sprintf(
                 'Critical: <b>%d</b> | Important: <b>%d</b> | Mitigated: <b>%d</b> | Posture Fail: <b>%d</b>',
                 $summary['active_critical_count'],
@@ -655,49 +649,101 @@ class MessageFormatter
             ),
         ];
 
+        $output = implode("\n", $headerLines);
+        $omittedFindings = 0;
+
         if ($activeFindings !== []) {
-            $lines[] = '';
-            $lines[] = '<b>Active Findings</b>';
-            foreach ($activeFindings as $finding) {
-                $cves = $finding->getCves() !== [] ? implode(', ', $finding->getCves()) : 'N/A';
+            $sectionHeader = "\n\n<b>Active Findings</b>";
+            $totalFindings = count($activeFindings);
+            $includedFindings = 0;
+            $output .= $sectionHeader;
+
+            foreach ($activeFindings as $idx => $finding) {
+                $cves = $finding->getCves() !== []
+                    ? $this->truncateUtf8($this->sanitizeText(implode(', ', $finding->getCves())), 140)
+                    : 'N/A';
                 $exploitTag = $finding->isActivelyExploited() ? ' <b>[ACTIVELY EXPLOITED]</b>' : '';
-                $lines[] = sprintf(
-                    '• #%d [<b>%s</b>] <code>%s</code> — %s%s',
-                    $finding->getSequenceOrder(),
-                    $this->escapeHtml(strtoupper($finding->getSeverity())),
-                    $this->escapeHtml($finding->getAdvisoryId()),
-                    $this->escapeHtml($finding->getTitle()),
-                    $exploitTag
-                );
-                $lines[] = '  CVEs: <code>' . $this->escapeHtml($cves) . '</code> | Component: <code>'
-                    . $this->escapeHtml($this->describeComponents($finding)) . '</code>';
+                $blockLines = [
+                    sprintf(
+                        '• #%d [<b>%s</b>] <code>%s</code> — %s%s',
+                        $finding->getSequenceOrder(),
+                        $this->escapeHtml(strtoupper($finding->getSeverity())),
+                        $this->escapeHtml($this->truncateUtf8($this->sanitizeText($finding->getAdvisoryId()), 64)),
+                        $this->escapeHtml($this->truncateUtf8($this->sanitizeText($finding->getTitle()), 180)),
+                        $exploitTag
+                    ),
+                    '  CVEs: <code>' . $this->escapeHtml($cves) . '</code> | Component: <code>'
+                        . $this->escapeHtml($this->truncateUtf8($this->sanitizeText($this->describeComponents($finding)), 120)) . '</code>',
+                ];
 
                 if ($finding->getMitigations() !== []) {
                     $first = $finding->getMitigations()[0];
-                    $lines[] = '  Mitigation [' . $this->escapeHtml($first['layer']) . ']: '
-                        . $this->escapeHtml($first['description']);
+                    $blockLines[] = '  Mitigation [' . $this->escapeHtml($this->truncateUtf8($first['layer'], 32)) . ']: '
+                        . $this->escapeHtml($this->truncateUtf8($this->sanitizeText($first['description']), 180));
                 }
                 if ($finding->getIneffectiveWorkarounds() !== []) {
-                    $lines[] = '  Ineffective workaround: <i>'
-                        . $this->escapeHtml($finding->getIneffectiveWorkarounds()[0]) . '</i>';
+                    $blockLines[] = '  Ineffective workaround: <i>'
+                        . $this->escapeHtml($this->truncateUtf8($this->sanitizeText($finding->getIneffectiveWorkarounds()[0]), 180)) . '</i>';
+                }
+
+                $blockText = "\n" . implode("\n", $blockLines);
+                $remainingAfterThis = $totalFindings - ($idx + 1);
+                $reservedFooter = $remainingAfterThis > 0
+                    ? "\n" . $this->buildTelegramOmissionLine($remainingAfterThis, 'findings')
+                    : '';
+
+                if (mb_strlen($output . $blockText . $reservedFooter, 'UTF-8') <= self::TELEGRAM_MAX_LENGTH) {
+                    $output .= $blockText;
+                    $includedFindings++;
+                } else {
+                    $omittedFindings = $totalFindings - $includedFindings;
+                    $notice = "\n" . $this->buildTelegramOmissionLine($omittedFindings, 'findings');
+                    if (mb_strlen($output . $notice, 'UTF-8') <= self::TELEGRAM_MAX_LENGTH) {
+                        $output .= $notice;
+                    }
+                    break;
                 }
             }
         }
 
-        if ($postureAlerts !== []) {
-            $lines[] = '';
-            $lines[] = '<b>Posture Alerts</b>';
-            foreach ($postureAlerts as $result) {
-                $lines[] = sprintf(
-                    '• [<b>%s</b>] <code>%s</code>: %s',
-                    $this->escapeHtml(strtoupper($result->getStatus())),
-                    $this->escapeHtml($result->getCheckId()),
-                    $this->escapeHtml($result->getSummary())
-                );
+        if ($omittedFindings === 0 && $postureAlerts !== []) {
+            $postureHeader = "\n\n<b>Posture Alerts</b>";
+            $totalPosture = count($postureAlerts);
+            $includedPosture = 0;
+
+            if (mb_strlen($output . $postureHeader, 'UTF-8') <= self::TELEGRAM_MAX_LENGTH) {
+                $candidateOutput = $output . $postureHeader;
+                foreach ($postureAlerts as $idx => $result) {
+                    $line = "\n" . sprintf(
+                        '• [<b>%s</b>] <code>%s</code>: %s',
+                        $this->escapeHtml(strtoupper($result->getStatus())),
+                        $this->escapeHtml($this->truncateUtf8($this->sanitizeText($result->getCheckId()), 64)),
+                        $this->escapeHtml($this->truncateUtf8($this->sanitizeText($result->getSummary()), 180))
+                    );
+                    $remainingAfterThis = $totalPosture - ($idx + 1);
+                    $reservedFooter = $remainingAfterThis > 0
+                        ? "\n" . $this->buildTelegramOmissionLine($remainingAfterThis, 'posture alerts')
+                        : '';
+
+                    if (mb_strlen($candidateOutput . $line . $reservedFooter, 'UTF-8') <= self::TELEGRAM_MAX_LENGTH) {
+                        $candidateOutput .= $line;
+                        $includedPosture++;
+                    } else {
+                        $omittedPosture = $totalPosture - $includedPosture;
+                        $notice = "\n" . $this->buildTelegramOmissionLine($omittedPosture, 'posture alerts');
+                        if (mb_strlen($candidateOutput . $notice, 'UTF-8') <= self::TELEGRAM_MAX_LENGTH) {
+                            $candidateOutput .= $notice;
+                        }
+                        break;
+                    }
+                }
+                if ($includedPosture > 0) {
+                    $output = $candidateOutput;
+                }
             }
         }
 
-        return implode("\n", $lines);
+        return $output;
     }
 
     private function buildExecutiveTelegramHtml(ScanSnapshot $snapshot, string $eventType): string
@@ -708,7 +754,7 @@ class MessageFormatter
         $exploitedCount = $this->countActivelyExploited($activeFindings);
 
         $lines = [
-            '<b>LockSonar Executive Brief</b> (' . $this->escapeHtml($this->humanEventType($eventType)) . ')',
+            '<b>LockSonar Executive Brief</b> (' . $this->escapeHtml($this->sanitizeText($this->humanEventType($eventType))) . ')',
             'Store Risk Status: <b>' . $this->escapeHtml($this->humanStatus($snapshot->getOverallStatus())) . '</b>',
             sprintf('Critical Exposures: <b>%d</b> | Important: <b>%d</b>', $summary['active_critical_count'], $summary['active_important_count']),
             sprintf('Active Exploitation in the Wild: <b>%d</b>', $exploitedCount),
@@ -726,7 +772,34 @@ class MessageFormatter
             $lines[] = 'Automated passive monitoring is active. Review with your technical team during planned maintenance.';
         }
 
-        return implode("\n", $lines);
+        $assembled = '';
+        foreach ($lines as $line) {
+            $candidate = $assembled === '' ? $line : $assembled . "\n" . $line;
+            if (mb_strlen($candidate, 'UTF-8') > self::TELEGRAM_MAX_LENGTH) {
+                break;
+            }
+            $assembled = $candidate;
+        }
+
+        return $assembled;
+    }
+
+    private function buildTelegramOmissionLine(int $omittedCount, string $entityLabel): string
+    {
+        return sprintf(
+            '... (+%d more %s; open LockSonar Dashboard for full details)',
+            $omittedCount,
+            $entityLabel
+        );
+    }
+
+    private function truncateUtf8(string $text, int $maxChars): string
+    {
+        if (mb_strlen($text, 'UTF-8') <= $maxChars) {
+            return $text;
+        }
+
+        return rtrim(mb_substr($text, 0, max($maxChars - 1, 1), 'UTF-8')) . '…';
     }
 
     /**

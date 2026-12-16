@@ -42,8 +42,16 @@ class StateStorage implements StateStorageInterface
         return 0;
     }
 
-    public function saveLastSequence(int $sequence): void
+    public function saveLastSequence(int $sequence, bool $allowReset = false): void
     {
+        if ($sequence <= 0) {
+            return;
+        }
+
+        if (!$allowReset && $sequence < $this->getLastSequence()) {
+            return;
+        }
+
         $this->flagManager->saveFlag(self::FLAG_LAST_SEQUENCE, (string) $sequence);
     }
 

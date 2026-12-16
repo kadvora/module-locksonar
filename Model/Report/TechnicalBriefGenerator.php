@@ -18,13 +18,24 @@ final class TechnicalBriefGenerator
         Finding::SEVERITY_LOW => 5,
     ];
 
+    /**
+     * Deployment/patching command patterns strictly prohibited by Scope OUT.
+     */
+    private const FORBIDDEN_COMMAND_PATTERNS = [
+        '/\bcomposer\s+update\b/i',
+        '/\bcomposer\s+require\b/i',
+        '/\bpatch\s+-p1\b/i',
+        '/\bgit\s+apply\b/i',
+        '/\bsetup:upgrade\b/i',
+    ];
+
     public function generateMarkdown(ScanSnapshot $snapshot, string $storeLabel = 'Magento Store'): string
     {
         $env = $snapshot->getEnvironment();
         $feed = $snapshot->getFeed();
         $findings = $this->orderFindingsChronologically($snapshot->getFindings());
         $posture = $snapshot->getPostureResults();
-        $label = trim($storeLabel) !== '' ? trim($storeLabel) : 'Magento Store';
+        $label = $this->sanitizeDynamicText(trim($storeLabel) !== '' ? trim($storeLabel) : 'Magento Store');
 
         $activeCount = 0;
         $criticalCount = 0;
@@ -86,7 +97,7 @@ final class TechnicalBriefGenerator
             $lines[] = '### Scan Warnings / Feed Notices';
             $lines[] = '';
             foreach ($errors as $error) {
-                $lines[] = '- ' . $this->sanitizeServerPaths($error);
+                $lines[] = '- ' . $this->sanitizeDynamicText($error);
             }
             $lines[] = '';
         }
@@ -124,8 +135,8 @@ final class TechnicalBriefGenerator
                 $lines[] = sprintf(
                     '### %s — %s: %s',
                     $orderLabel,
-                    $finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId(),
-                    $finding->getTitle()
+                    $this->sanitizeDynamicText($finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId()),
+                    $this->sanitizeDynamicText($finding->getTitle())
                 );
                 $lines[] = '';
                 $lines[] = sprintf('- **Classification:** `%s`', implode('` | `', $badges));
@@ -174,7 +185,7 @@ final class TechnicalBriefGenerator
                         $lines[] = sprintf(
                             '  - `[%s]` %s',
                             strtoupper($mitigation['layer']),
-                            $this->sanitizeServerPaths($mitigation['description'])
+                            $this->sanitizeDynamicText($mitigation['description'])
                         );
                     }
                 }
@@ -182,14 +193,14 @@ final class TechnicalBriefGenerator
                 if ($finding->getIneffectiveWorkarounds() !== []) {
                     $lines[] = '- **Ineffective Workarounds to Avoid:**';
                     foreach ($finding->getIneffectiveWorkarounds() as $workaround) {
-                        $lines[] = '  - DO NOT rely on: ' . $this->sanitizeServerPaths($workaround);
+                        $lines[] = '  - DO NOT rely on: ' . $this->sanitizeDynamicText($workaround);
                     }
                 }
 
                 if ($finding->isPostPatchHygieneRequired() && $finding->getPostPatchHygieneSteps() !== []) {
                     $lines[] = '- **Post-Patch Hygiene & Compromise Verification Checklist:**';
                     foreach ($finding->getPostPatchHygieneSteps() as $step) {
-                        $lines[] = '  - [ ] ' . $this->sanitizeServerPaths($step);
+                        $lines[] = '  - [ ] ' . $this->sanitizeDynamicText($step);
                     }
                 }
 
@@ -215,11 +226,11 @@ final class TechnicalBriefGenerator
             foreach ($posture as $check) {
                 $lines[] = sprintf(
                     '| %s | `%s` | %s | %s | %s |',
-                    $this->escapeMarkdownCell($check->getTitle()),
+                    $this->escapeMarkdownCell($this->sanitizeDynamicText($check->getTitle())),
                     $check->getStatus(),
-                    $this->escapeMarkdownCell($check->getPciReference()),
-                    $this->escapeMarkdownCell($this->sanitizeServerPaths($check->getSummary())),
-                    $this->escapeMarkdownCell($this->sanitizeServerPaths($check->getRemediation()))
+                    $this->escapeMarkdownCell($this->sanitizeDynamicText($check->getPciReference())),
+                    $this->escapeMarkdownCell($this->sanitizeDynamicText($check->getSummary())),
+                    $this->escapeMarkdownCell($this->sanitizeDynamicText($check->getRemediation()))
                 );
             }
         }
@@ -231,7 +242,7 @@ final class TechnicalBriefGenerator
     public function generateJson(ScanSnapshot $snapshot, string $storeLabel = 'Magento Store'): string
     {
         $findings = $this->orderFindingsChronologically($snapshot->getFindings());
-        $label = trim($storeLabel) !== '' ? trim($storeLabel) : 'Magento Store';
+        $label = $this->sanitizeDynamicText(trim($storeLabel) !== '' ? trim($storeLabel) : 'Magento Store');
 
         $payload = [
             'report_type' => 'locksonar_technical_brief',
@@ -243,7 +254,7 @@ final class TechnicalBriefGenerator
             'environment' => $snapshot->getEnvironment()->toArray(),
             'threat_feed' => $snapshot->getFeed()->toArray(),
             'warnings' => array_map(
-                fn (string $error): string => $this->sanitizeServerPaths($error),
+                fn (string $error): string => $this->sanitizeDynamicText($error),
                 $snapshot->getErrors()
             ),
             'findings' => array_map(
@@ -253,11 +264,11 @@ final class TechnicalBriefGenerator
             'posture_checks' => array_map(
                 fn (PostureResult $check): array => [
                     'check_id' => $check->getCheckId(),
-                    'title' => $check->getTitle(),
+                    'title' => $this->sanitizeDynamicText($check->getTitle()),
                     'status' => $check->getStatus(),
-                    'pci_reference' => $check->getPciReference(),
-                    'summary' => $this->sanitizeServerPaths($check->getSummary()),
-                    'remediation' => $this->sanitizeServerPaths($check->getRemediation()),
+                    'pci_reference' => $this->sanitizeDynamicText($check->getPciReference()),
+                    'summary' => $this->sanitizeDynamicText($check->getSummary()),
+                    'remediation' => $this->sanitizeDynamicText($check->getRemediation()),
                     'metadata' => $check->getMetadata(),
                 ],
                 $snapshot->getPostureResults()
@@ -315,9 +326,9 @@ final class TechnicalBriefGenerator
     private function serializeFinding(Finding $finding): array
     {
         return [
-            'id' => $finding->getId(),
-            'advisory_id' => $finding->getAdvisoryId(),
-            'title' => $finding->getTitle(),
+            'id' => $this->sanitizeDynamicText($finding->getId()),
+            'advisory_id' => $this->sanitizeDynamicText($finding->getAdvisoryId()),
+            'title' => $this->sanitizeDynamicText($finding->getTitle()),
             'target_type' => $finding->getTargetType(),
             'severity' => $finding->getSeverity(),
             'cvss_score' => $finding->getCvssScore(),
@@ -345,24 +356,37 @@ final class TechnicalBriefGenerator
             'mitigations' => array_map(
                 fn (array $item): array => [
                     'layer' => $item['layer'],
-                    'description' => $this->sanitizeServerPaths($item['description']),
+                    'description' => $this->sanitizeDynamicText($item['description']),
                 ],
                 $finding->getMitigations()
             ),
             'ineffective_workarounds' => array_map(
-                fn (string $item): string => $this->sanitizeServerPaths($item),
+                fn (string $item): string => $this->sanitizeDynamicText($item),
                 $finding->getIneffectiveWorkarounds()
             ),
             'post_patch_hygiene' => [
                 'required_if_exposed' => $finding->isPostPatchHygieneRequired(),
                 'steps' => array_map(
-                    fn (string $step): string => $this->sanitizeServerPaths($step),
+                    fn (string $step): string => $this->sanitizeDynamicText($step),
                     $finding->getPostPatchHygieneSteps()
                 ),
             ],
             'official_urls' => $finding->getOfficialUrls(),
             'published_at' => $finding->getPublishedAt(),
         ];
+    }
+
+    private function sanitizeDynamicText(string $text): string
+    {
+        $sanitized = $this->sanitizeServerPaths($text);
+        foreach (self::FORBIDDEN_COMMAND_PATTERNS as $pattern) {
+            $replaced = preg_replace($pattern, '[deployment-action-redacted]', $sanitized);
+            if (is_string($replaced)) {
+                $sanitized = $replaced;
+            }
+        }
+
+        return $sanitized;
     }
 
     private function sanitizeServerPaths(string $text): string

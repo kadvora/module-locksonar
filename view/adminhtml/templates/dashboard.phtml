@@ -239,10 +239,8 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
                             </tr>
                         </thead>
                         <tbody>
-                            <?php $rowIndex = 1; ?>
                             <?php foreach ($findings as $finding): ?>
                                 <?php
-                                $orderNumber = $finding->getSequenceOrder() > 0 ? $finding->getSequenceOrder() : $rowIndex;
                                 $severityTone = match (strtoupper($finding->getSeverity())) {
                                     Finding::SEVERITY_CRITICAL => 'fail',
                                     'HIGH', Finding::SEVERITY_IMPORTANT => 'warn',
@@ -264,7 +262,15 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
                                 ?>
                                 <tr class="<?= $finding->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE && $finding->getSeverity() === Finding::SEVERITY_CRITICAL ? 'ls-row-critical' : '' ?>">
                                     <td class="ls-col-seq">
-                                        <span class="ls-seq-pill">#<?= (int) $orderNumber ?></span>
+                                        <?php if ($finding->getSequenceOrder() > 0): ?>
+                                            <span class="ls-seq-pill">#<?= (int) $finding->getSequenceOrder() ?></span>
+                                        <?php elseif ($isMitigationOnly): ?>
+                                            <span class="ls-seq-pill ls-seq-pill-zeroday">0-DAY</span>
+                                        <?php elseif ($isThirdParty): ?>
+                                            <span class="ls-seq-pill ls-seq-pill-thirdparty">3RD</span>
+                                        <?php else: ?>
+                                            <span class="ls-muted">&mdash;</span>
+                                        <?php endif; ?>
                                     </td>
                                     <td class="ls-col-advisory">
                                         <div class="ls-advisory-head">
@@ -408,7 +414,6 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
                                         <?php endif; ?>
                                     </td>
                                 </tr>
-                                <?php $rowIndex++; ?>
                             <?php endforeach; ?>
                         </tbody>
                     </table>

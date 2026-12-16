@@ -19,7 +19,7 @@ interface StateStorageInterface
 
     public function getLastSequence(): int;
 
-    public function saveLastSequence(int $sequence): void;
+    public function saveLastSequence(int $sequence, bool $allowReset = false): void;
 
     /**
      * @return array<string, string> Map of finding ID => ISO-8601 first exposed timestamp
