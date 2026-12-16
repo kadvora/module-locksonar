@@ -235,7 +235,7 @@ class MessageFormatter
     {
         $now = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format(\DateTimeInterface::ATOM);
         $html = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:640px;margin:0 auto;color:#111827;">'
-            . '<div style="background:#0f172a;color:#f8fafc;padding:16px 20px;border-radius:8px 8px 0 0;">'
+            . '<div style="background-color:#0f172a;color:#f8fafc;padding:16px 20px;border-radius:8px 8px 0 0;">'
             . '<h2 style="margin:0;font-size:18px;">LockSonar Connectivity Test</h2>'
             . '</div>'
             . '<div style="border:1px solid #e5e7eb;border-top:none;padding:20px;border-radius:0 0 8px 8px;">'
@@ -544,7 +544,7 @@ class MessageFormatter
 
         $chunks = [];
         $chunks[] = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:720px;margin:0 auto;color:#111827;">';
-        $chunks[] = '<div style="background:#0f172a;color:#f8fafc;padding:18px 22px;border-radius:8px 8px 0 0;">';
+        $chunks[] = '<div style="background-color:#0f172a;color:#f8fafc;padding:18px 22px;border-radius:8px 8px 0 0;">';
         $chunks[] = '<div style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:#94a3b8;">'
             . 'LockSonar Technical Alert &middot; ' . $this->escapeHtml($eventType) . '</div>';
         $chunks[] = '<h2 style="margin:6px 0 0;font-size:20px;">Status: '
@@ -642,7 +642,7 @@ class MessageFormatter
 
         $chunks = [];
         $chunks[] = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:640px;margin:0 auto;color:#111827;">';
-        $chunks[] = '<div style="background:#0f172a;color:#f8fafc;padding:18px 22px;border-radius:8px 8px 0 0;">';
+        $chunks[] = '<div style="background-color:#0f172a;color:#f8fafc;padding:18px 22px;border-radius:8px 8px 0 0;">';
         $chunks[] = '<div style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:#94a3b8;">'
             . 'LockSonar Executive Brief &middot; ' . $this->escapeHtml($this->humanEventType($eventType)) . '</div>';
         $chunks[] = '<h2 style="margin:6px 0 0;font-size:20px;color:' . $statusColor . ';">'
@@ -667,14 +667,14 @@ class MessageFormatter
         $chunks[] = '</ul>';
 
         if ($exploitedCount > 0) {
-            $chunks[] = '<div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:12px;border-radius:6px;font-size:13px;margin-bottom:14px;">'
+            $chunks[] = '<div style="background-color:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:12px;border-radius:6px;font-size:13px;margin-bottom:14px;">'
                 . '<strong>Immediate Business Risk:</strong> Active exploitation has been observed in the wild. '
                 . 'Engage your engineering leadership immediately to schedule emergency remediation and incident hygiene review.</div>';
         } elseif ($summary['active_critical_count'] > 0) {
-            $chunks[] = '<div style="background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:12px;border-radius:6px;font-size:13px;margin-bottom:14px;">'
+            $chunks[] = '<div style="background-color:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:12px;border-radius:6px;font-size:13px;margin-bottom:14px;">'
                 . '<strong>Urgent Action Needed:</strong> Critical security vulnerabilities require prioritized scheduling with your technical team.</div>';
         } else {
-            $chunks[] = '<div style="background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;padding:12px;border-radius:6px;font-size:13px;margin-bottom:14px;">'
+            $chunks[] = '<div style="background-color:#f0fdf4;border:1px solid #bbf7d0;color:#166534;padding:12px;border-radius:6px;font-size:13px;margin-bottom:14px;">'
                 . '<strong>Status Update:</strong> Continue routine maintenance and compliance oversight with your technical team.</div>';
         }
 
