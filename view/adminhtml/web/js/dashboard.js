@@ -18,6 +18,7 @@ define(['jquery'], function ($) {
         var currentSortDir = 'desc';
         var currentSortLabel = 'Risk Priority';
         var currentFilter = 'all';
+        var currentSearchQuery = '';
 
         function clearTimers() {
             if (hideTimer !== null) {
@@ -273,6 +274,10 @@ define(['jquery'], function ($) {
             $.each(rows, function (_, row) {
                 $tbody.append(row);
             });
+            var $noMatchesRow = $tbody.children('[data-role="ls-no-matches"]');
+            if ($noMatchesRow.length) {
+                $tbody.append($noMatchesRow);
+            }
 
             var $sortButtons = $root.find('[data-role="ls-sort"]');
             $sortButtons.each(function () {
@@ -290,12 +295,26 @@ define(['jquery'], function ($) {
             updateSortLabel(label, sortKey, sortDir);
         }
 
-        function applyFilter(filter) {
+        function updateSearchClearButton() {
+            var $clearBtn = $root.find('[data-role="ls-search-clear"]');
+            if (!$clearBtn.length) {
+                return;
+            }
+            if (currentSearchQuery !== '') {
+                $clearBtn.removeAttr('hidden');
+            } else {
+                $clearBtn.attr('hidden', 'hidden');
+            }
+        }
+
+        function applyFilters() {
             var $tbody = $root.find('[data-role="ls-findings-tbody"]');
             if (!$tbody.length) {
                 return;
             }
 
+            var filter = currentFilter || 'all';
+            var query = $.trim(currentSearchQuery).toLowerCase();
             var $filterButtons = $root.find('[data-role="ls-filter"]');
             var $countPill = $root.find('[data-role="ls-findings-count"]');
             var total = parseInt($countPill.attr('data-total'), 10) || 0;
@@ -307,18 +326,30 @@ define(['jquery'], function ($) {
                 $other.toggleClass('is-active', active).attr('aria-pressed', active ? 'true' : 'false');
             });
 
+            updateSearchClearButton();
+
             $tbody.children('[data-role="ls-finding-row"]').each(function () {
                 var $row = $(this);
-                var show = true;
+                var matchesFilter = true;
                 if (filter === 'active') {
-                    show = $row.attr('data-filter-active') === '1';
+                    matchesFilter = $row.attr('data-filter-active') === '1';
                 } else if (filter === 'critical') {
-                    show = $row.attr('data-filter-critical') === '1';
+                    matchesFilter = $row.attr('data-filter-critical') === '1';
+                } else if (filter === 'core') {
+                    matchesFilter = $row.attr('data-category') === 'core';
+                } else if (filter === 'third_party') {
+                    matchesFilter = $row.attr('data-category') === 'third_party';
                 } else if (filter === 'mitigated') {
-                    show = $row.attr('data-filter-mitigated') === '1';
+                    matchesFilter = $row.attr('data-filter-mitigated') === '1';
                 }
 
-                if (show) {
+                var matchesSearch = true;
+                if (query !== '') {
+                    var haystack = ($row.attr('data-search') || '').toLowerCase();
+                    matchesSearch = haystack.indexOf(query) !== -1;
+                }
+
+                if (matchesFilter && matchesSearch) {
                     $row.removeAttr('hidden');
                     visible++;
                 } else {
@@ -326,20 +357,21 @@ define(['jquery'], function ($) {
                 }
             });
 
-            var $emptyFilterRow = $tbody.children('[data-role="ls-empty-filter-row"]');
-            if ($emptyFilterRow.length) {
+            var $noMatchesRow = $tbody.children('[data-role="ls-no-matches"]');
+            if ($noMatchesRow.length) {
                 if (visible === 0) {
-                    $emptyFilterRow.removeAttr('hidden');
+                    $noMatchesRow.removeAttr('hidden');
                 } else {
-                    $emptyFilterRow.attr('hidden', 'hidden');
+                    $noMatchesRow.attr('hidden', 'hidden');
                 }
             }
 
             if ($countPill.length) {
+                var isFiltered = filter !== 'all' || query !== '';
                 $countPill.text(
-                    filter === 'all'
-                        ? (total + ' finding(s)')
-                        : ('Showing ' + visible + ' of ' + total + ' finding(s)')
+                    isFiltered
+                        ? (visible + ' of ' + total + ' finding(s)')
+                        : (total + ' finding(s)')
                 );
             }
         }
@@ -386,11 +418,17 @@ define(['jquery'], function ($) {
                         if (parsedNodes && parsedNodes.length) {
                             $contentWrap.append(parsedNodes);
                         }
+                        var $searchInput = $root.find('[data-role="ls-search"]');
+                        if ($searchInput.length && currentSearchQuery !== '') {
+                            $searchInput.val(currentSearchQuery);
+                        }
                         if (currentSortKey !== 'priority' || currentSortDir !== 'desc') {
                             applySort(currentSortKey, currentSortDir, currentSortLabel);
                         }
-                        if (currentFilter !== 'all') {
-                            applyFilter(currentFilter);
+                        if (currentFilter !== 'all' || $.trim(currentSearchQuery) !== '') {
+                            applyFilters();
+                        } else {
+                            updateSearchClearButton();
                         }
                         restoreOpenDetails(openDetailIds);
                     } else {
@@ -498,7 +536,35 @@ define(['jquery'], function ($) {
         $root.on('click', '[data-role="ls-filter"]', function () {
             var $btn = $(this);
             currentFilter = $btn.attr('data-filter') || 'all';
-            applyFilter(currentFilter);
+            applyFilters();
+        });
+
+        $root.on('input', '[data-role="ls-search"]', function () {
+            currentSearchQuery = String($(this).val() || '');
+            applyFilters();
+        });
+
+        $root.on('keydown', '[data-role="ls-search"]', function (event) {
+            if (event.key === 'Escape' && currentSearchQuery !== '') {
+                event.preventDefault();
+                currentSearchQuery = '';
+                $(this).val('');
+                applyFilters();
+            }
+        });
+
+        $root.on('click', '[data-role="ls-search-clear"]', function () {
+            currentSearchQuery = '';
+            var $searchInput = $root.find('[data-role="ls-search"]');
+            $searchInput.val('').trigger('focus');
+            applyFilters();
+        });
+
+        $root.on('click', '[data-role="ls-reset-filters"]', function () {
+            currentFilter = 'all';
+            currentSearchQuery = '';
+            $root.find('[data-role="ls-search"]').val('');
+            applyFilters();
         });
     };
 });

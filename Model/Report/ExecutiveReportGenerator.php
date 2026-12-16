@@ -105,6 +105,7 @@ final class ExecutiveReportGenerator
             . '<head>' . "\n"
             . '  <meta charset="UTF-8">' . "\n"
             . '  <meta name="viewport" content="width=device-width, initial-scale=1.0">' . "\n"
+            . '  <link rel="icon" href="data:,">' . "\n"
             . '  <title>LockSonar Executive Security &amp; PCI-DSS 4.0 Report — ' . $this->e($label) . '</title>' . "\n"
             . '  <style>' . $this->getStylesheet() . '</style>' . "\n"
             . '</head>' . "\n"

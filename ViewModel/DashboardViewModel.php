@@ -90,7 +90,10 @@ class DashboardViewModel implements ArgumentInterface
      *     active_count: int,
      *     critical_count: int,
      *     exploited_count: int,
+     *     critical_or_exploited_count: int,
      *     mitigated_count: int,
+     *     core_count: int,
+     *     third_party_count: int,
      *     posture_pass: int,
      *     posture_warn: int,
      *     posture_fail: int,
@@ -102,16 +105,28 @@ class DashboardViewModel implements ArgumentInterface
         $activeCount = 0;
         $criticalCount = 0;
         $exploitedCount = 0;
+        $criticalOrExploitedCount = 0;
         $mitigatedCount = 0;
+        $coreCount = 0;
+        $thirdPartyCount = 0;
 
         foreach ($snapshot->getFindings() as $finding) {
+            if ($this->isThirdPartyFinding($finding)) {
+                $thirdPartyCount++;
+            } else {
+                $coreCount++;
+            }
+
             if ($finding->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE) {
                 $activeCount++;
-                if ($finding->getSeverity() === Finding::SEVERITY_CRITICAL) {
+                if (strtoupper(trim($finding->getSeverity())) === Finding::SEVERITY_CRITICAL) {
                     $criticalCount++;
                 }
                 if ($finding->isActivelyExploited() || $finding->isCisaKev()) {
                     $exploitedCount++;
+                }
+                if ($this->isCriticalOrExploitedFinding($finding)) {
+                    $criticalOrExploitedCount++;
                 }
             } elseif ($finding->getStatus() === Finding::STATUS_MITIGATED_BY_DISABLED_MODULE) {
                 $mitigatedCount++;
@@ -145,12 +160,57 @@ class DashboardViewModel implements ArgumentInterface
             'active_count' => $activeCount,
             'critical_count' => $criticalCount,
             'exploited_count' => $exploitedCount,
+            'critical_or_exploited_count' => $criticalOrExploitedCount,
             'mitigated_count' => $mitigatedCount,
+            'core_count' => $coreCount,
+            'third_party_count' => $thirdPartyCount,
             'posture_pass' => $posturePass,
             'posture_warn' => $postureWarn,
             'posture_fail' => $postureFail,
             'posture_total' => count($postureResults),
         ];
+    }
+
+    public function isThirdPartyFinding(Finding $finding): bool
+    {
+        $targetType = strtolower(trim($finding->getTargetType()));
+        $composerPackage = $finding->getComposerPackage();
+
+        return ($targetType !== '' && $targetType !== 'core')
+            || ($composerPackage !== null && trim($composerPackage) !== '');
+    }
+
+    public function isCriticalOrExploitedFinding(Finding $finding): bool
+    {
+        if ($finding->getStatus() !== Finding::STATUS_ACTIVE_EXPOSURE) {
+            return false;
+        }
+
+        return strtoupper(trim($finding->getSeverity())) === Finding::SEVERITY_CRITICAL
+            || $finding->isActivelyExploited()
+            || $finding->isCisaKev();
+    }
+
+    public function buildSearchIndex(Finding $finding): string
+    {
+        $parts = [
+            $finding->getAdvisoryId(),
+            $finding->getId(),
+            $finding->getTitle(),
+            implode(' ', $finding->getCves()),
+            $finding->getComposerPackage() ?? '',
+            implode(' ', $finding->getAffectedModules()),
+            implode(' ', $finding->getPatchIdentifiers()),
+        ];
+
+        $joined = trim((string) preg_replace('/\s+/', ' ', implode(' ', $parts)));
+        if ($joined === '') {
+            return '';
+        }
+
+        return function_exists('mb_strtolower')
+            ? mb_strtolower($joined, 'UTF-8')
+            : strtolower($joined);
     }
 
     /**

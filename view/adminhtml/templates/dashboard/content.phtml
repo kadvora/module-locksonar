@@ -200,7 +200,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                 <p><?= $escaper->escapeHtml(__('All tracked core advisories, isolated security patches, and third-party extension advisories match a protected state for this snapshot.')) ?></p>
             </div>
         <?php else: ?>
-            <div class="ls-table-toolbar" role="toolbar" aria-label="<?= $escaper->escapeHtmlAttr(__('Filter findings')) ?>">
+            <div class="ls-table-toolbar" role="toolbar" aria-label="<?= $escaper->escapeHtmlAttr(__('Filter and search findings')) ?>">
                 <div class="ls-filter-group">
                     <button type="button"
                             class="ls-filter-btn is-active"
@@ -224,7 +224,23 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                             data-filter="critical"
                             aria-pressed="false">
                         <span><?= $escaper->escapeHtml(__('Critical / Exploited')) ?></span>
-                        <span class="ls-filter-count"><?= (int) max($kpi['critical_count'], $kpi['exploited_count']) ?></span>
+                        <span class="ls-filter-count"><?= (int) $kpi['critical_or_exploited_count'] ?></span>
+                    </button>
+                    <button type="button"
+                            class="ls-filter-btn"
+                            data-role="ls-filter"
+                            data-filter="core"
+                            aria-pressed="false">
+                        <span><?= $escaper->escapeHtml(__('Core Magento')) ?></span>
+                        <span class="ls-filter-count"><?= (int) $kpi['core_count'] ?></span>
+                    </button>
+                    <button type="button"
+                            class="ls-filter-btn"
+                            data-role="ls-filter"
+                            data-filter="third_party"
+                            aria-pressed="false">
+                        <span><?= $escaper->escapeHtml(__('Third-Party')) ?></span>
+                        <span class="ls-filter-count"><?= (int) $kpi['third_party_count'] ?></span>
                     </button>
                     <button type="button"
                             class="ls-filter-btn"
@@ -235,9 +251,41 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                         <span class="ls-filter-count"><?= (int) $kpi['mitigated_count'] ?></span>
                     </button>
                 </div>
-                <div class="ls-sort-hint">
-                    <span><?= $escaper->escapeHtml(__('Sorted by')) ?></span>
-                    <strong data-role="ls-sort-label"><?= $escaper->escapeHtml(__('Risk Priority (Highest first)')) ?></strong>
+                <div class="ls-toolbar-controls">
+                    <div class="ls-search-wrap">
+                        <label class="ls-sr-only" for="ls-findings-search">
+                            <?= $escaper->escapeHtml(__('Search advisory, CVE, or package')) ?>
+                        </label>
+                        <svg class="ls-search-icon"
+                             viewBox="0 0 16 16"
+                             width="14"
+                             height="14"
+                             fill="none"
+                             stroke="currentColor"
+                             stroke-width="1.75"
+                             stroke-linecap="round"
+                             stroke-linejoin="round"
+                             aria-hidden="true">
+                            <circle cx="7" cy="7" r="4.75"></circle>
+                            <path d="M10.5 10.5L14 14"></path>
+                        </svg>
+                        <input type="search"
+                               id="ls-findings-search"
+                               class="ls-search-input"
+                               data-role="ls-search"
+                               placeholder="<?= $escaper->escapeHtmlAttr(__('Search advisory, CVE, or package...')) ?>"
+                               autocomplete="off"
+                               spellcheck="false">
+                        <button type="button"
+                                class="ls-search-clear"
+                                data-role="ls-search-clear"
+                                aria-label="<?= $escaper->escapeHtmlAttr(__('Clear search')) ?>"
+                                hidden="hidden">&times;</button>
+                    </div>
+                    <div class="ls-sort-hint">
+                        <span><?= $escaper->escapeHtml(__('Sorted by')) ?></span>
+                        <strong data-role="ls-sort-label"><?= $escaper->escapeHtml(__('Risk Priority (Highest first)')) ?></strong>
+                    </div>
                 </div>
             </div>
 
@@ -308,13 +356,11 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                 default => [$finding->getStatus(), 'neutral'],
                             };
                             $isMitigationOnly = strtoupper($finding->getRemediationStatus()) === 'MITIGATION_ONLY';
-                            $isThirdParty = $finding->getTargetType() !== 'core';
+                            $isThirdParty = $viewModel->isThirdPartyFinding($finding);
                             $isActive = $finding->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE;
-                            $isCriticalOrExploited = $isActive
-                                && ($finding->getSeverity() === Finding::SEVERITY_CRITICAL
-                                    || $finding->isActivelyExploited()
-                                    || $finding->isCisaKev());
+                            $isCriticalOrExploited = $viewModel->isCriticalOrExploitedFinding($finding);
                             $isMitigated = $finding->getStatus() === Finding::STATUS_MITIGATED_BY_DISABLED_MODULE;
+                            $searchIndex = $viewModel->buildSearchIndex($finding);
                             $hasDetails = $finding->getMitigations() !== []
                                 || $finding->getIneffectiveWorkarounds() !== []
                                 || $finding->getPrerequisites() !== []
@@ -327,7 +373,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                             $exposureDaysValue = $finding->getExposureDays() !== null ? (int) $finding->getExposureDays() : -1;
                             $advisorySortId = $finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId();
                             ?>
-                            <tr class="<?= $isActive && $finding->getSeverity() === Finding::SEVERITY_CRITICAL ? 'ls-row-critical' : '' ?>"
+                            <tr class="<?= $isActive && strtoupper(trim($finding->getSeverity())) === Finding::SEVERITY_CRITICAL ? 'ls-row-critical' : '' ?>"
                                 data-role="ls-finding-row"
                                 data-priority-rank="<?= (int) $priorityRank ?>"
                                 data-seq-order="<?= (int) $seqSortValue ?>"
@@ -336,6 +382,8 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                 data-status-rank="<?= (int) $statusRank ?>"
                                 data-exposure-days="<?= (int) $exposureDaysValue ?>"
                                 data-advisory-id="<?= $escaper->escapeHtmlAttr($advisorySortId) ?>"
+                                data-category="<?= $isThirdParty ? 'third_party' : 'core' ?>"
+                                data-search="<?= $escaper->escapeHtmlAttr($searchIndex) ?>"
                                 data-filter-active="<?= $isActive ? '1' : '0' ?>"
                                 data-filter-critical="<?= $isCriticalOrExploited ? '1' : '0' ?>"
                                 data-filter-mitigated="<?= $isMitigated ? '1' : '0' ?>">
@@ -501,9 +549,17 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                 </td>
                             </tr>
                         <?php endforeach; ?>
-                        <tr data-role="ls-empty-filter-row" hidden="hidden">
-                            <td colspan="5" class="ls-empty-filter-cell">
-                                <?= $escaper->escapeHtml(__('No findings match the selected filter.')) ?>
+                        <tr data-role="ls-no-matches" class="ls-no-matches-row" hidden="hidden">
+                            <td colspan="5" class="ls-no-matches">
+                                <div class="ls-no-matches-inner">
+                                    <strong><?= $escaper->escapeHtml(__('No findings match the current filter or search query.')) ?></strong>
+                                    <p><?= $escaper->escapeHtml(__('Try clearing the search query or switching back to all findings.')) ?></p>
+                                    <button type="button"
+                                            class="ls-btn ls-btn-secondary ls-reset-btn"
+                                            data-role="ls-reset-filters">
+                                        <?= $escaper->escapeHtml(__('Reset filters')) ?>
+                                    </button>
+                                </div>
                             </td>
                         </tr>
                     </tbody>
