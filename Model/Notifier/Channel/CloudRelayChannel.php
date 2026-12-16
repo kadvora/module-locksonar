@@ -56,14 +56,21 @@ class CloudRelayChannel implements NotificationChannelInterface
 
     public function send(ScanSnapshot $snapshot, string $eventType, string $recipientProfile): DeliveryResult
     {
+        $storeLabel = $this->configProvider->getStoreLabel();
         $basePayload = $this->messageFormatter->buildWebhookPayload(
             $snapshot,
             $eventType,
             $recipientProfile,
-            $this->configProvider->getStoreLabel(),
+            $storeLabel,
             $this->configProvider->getBaseUrlHost()
         );
-        $renderedMessage = $this->messageFormatter->formatPlainText($snapshot, $eventType, $recipientProfile);
+        $renderedMessage = $this->messageFormatter->formatPlainText(
+            $snapshot,
+            $eventType,
+            $recipientProfile,
+            $storeLabel,
+            $this->configProvider->getStoreBaseUrl()
+        );
 
         return $this->dispatchRelayPayload($basePayload, $renderedMessage, $eventType);
     }
