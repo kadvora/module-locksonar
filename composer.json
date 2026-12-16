@@ -4,6 +4,25 @@
     "type": "magento2-module",
     "license": "MIT",
     "version": "1.0.0",
+    "homepage": "https://github.com/kadvora/locksonar",
+    "keywords": [
+        "magento2",
+        "mage-os",
+        "adobe-commerce",
+        "security",
+        "pci-dss",
+        "vulnerability-scanner",
+        "ed25519"
+    ],
+    "authors": [
+        {
+            "name": "Kadvora"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/kadvora/locksonar/issues",
+        "source": "https://github.com/kadvora/locksonar"
+    },
     "require": {
         "php": "^8.1 || ^8.2 || ^8.3 || ^8.4 || ^8.5",
         "ext-curl": "*",

@@ -111,7 +111,7 @@
                 </field>
                 <field id="recipients" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
                     <label>Recipient Email Addresses</label>
-                    <comment>Comma-separated email addresses to notify (e.g. secops@example.com, lead@agency.com).</comment>
+                    <comment>Comma-separated email addresses to notify (e.g. secops@example.com, lead@agency.example).</comment>
                     <depends>
                         <field id="enabled">1</field>
                     </depends>
