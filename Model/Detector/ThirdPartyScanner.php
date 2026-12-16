@@ -120,6 +120,17 @@ class ThirdPartyScanner
 
             $hygiene = is_array($advisory['post_patch_hygiene'] ?? null) ? $advisory['post_patch_hygiene'] : [];
             $id = is_string($advisory['id'] ?? null) ? $advisory['id'] : ($composerPackage ?: $moduleName);
+            $fallbackFixedVersion = is_string($advisory['fixed_version'] ?? null) && trim($advisory['fixed_version']) !== ''
+                ? trim($advisory['fixed_version'])
+                : null;
+            $resolvedFixedVersion = $this->semverMatcher->resolveBranchFixedVersion(
+                $installedVersion,
+                $vulnerableRange,
+                $fallbackFixedVersion
+            );
+            $publishedAt = is_string($advisory['published_at'] ?? null) && trim($advisory['published_at']) !== ''
+                ? trim($advisory['published_at'])
+                : null;
 
             $findings[] = new Finding(
                 $id,
@@ -150,10 +161,8 @@ class ThirdPartyScanner
                 null,
                 $composerPackage !== '' ? $composerPackage : null,
                 ltrim($installedVersion, 'vV'),
-                is_string($advisory['fixed_version'] ?? null) && $advisory['fixed_version'] !== ''
-                    ? $advisory['fixed_version']
-                    : null,
-                null
+                $resolvedFixedVersion,
+                $publishedAt
             );
         }
 

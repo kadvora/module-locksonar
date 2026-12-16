@@ -40,6 +40,76 @@ class SemverMatcher
     }
 
     /**
+     * Resolves the branch-specific fixed version for an installed version within a multi-branch
+     * semver range (e.g. "<7.4.27|>=8.0,<8.0.15|>=8.1,<8.1.15|>=8.2,<8.2.2").
+     *
+     * Finds the OR clause satisfied by $installedVersion and extracts its strict upper-bound
+     * comparator (<X.Y.Z, excluding <=). Falls back to $fallbackFixedVersion when no strict
+     * upper bound exists in the matching clause.
+     */
+    public function resolveBranchFixedVersion(
+        string $installedVersion,
+        string $range,
+        ?string $fallbackFixedVersion = null
+    ): ?string {
+        $cleanVersion = $this->cleanVersion($installedVersion);
+        $cleanRange = trim($range);
+        $fallback = $fallbackFixedVersion !== null && trim($fallbackFixedVersion) !== ''
+            ? $this->cleanVersion($fallbackFixedVersion)
+            : null;
+
+        if ($cleanVersion === '' || $cleanRange === '' || $cleanRange === '*') {
+            return $fallback;
+        }
+
+        $orClauses = preg_split('/\|\|?/', $cleanRange);
+        if (!is_array($orClauses)) {
+            return $fallback;
+        }
+
+        foreach ($orClauses as $orClause) {
+            $clause = trim($orClause);
+            if ($clause === '' || !$this->satisfiesAndClause($cleanVersion, $clause)) {
+                continue;
+            }
+
+            $upperBound = $this->extractStrictUpperBound($clause);
+            if ($upperBound !== null) {
+                return $upperBound;
+            }
+
+            return $fallback;
+        }
+
+        return $fallback;
+    }
+
+    /**
+     * Extracts the tightest strict upper-bound version (<X.Y.Z, excluding <=) from an AND clause.
+     */
+    private function extractStrictUpperBound(string $clause): ?string
+    {
+        $normalized = (string) preg_replace('/(<=|>=|!=|==|[<>^~=])\s+/', '$1', $clause);
+        $tokens = preg_split('/[\s,]+/', trim($normalized));
+        if (!is_array($tokens) || $tokens === []) {
+            return null;
+        }
+
+        $bestUpper = null;
+        foreach ($tokens as $token) {
+            $constraint = trim($token);
+            if (preg_match('/^<(?!=)(.+)$/', $constraint, $matches) === 1) {
+                $candidate = $this->cleanVersion($matches[1]);
+                if ($candidate !== '' && ($bestUpper === null || $this->compare($candidate, $bestUpper) < 0)) {
+                    $bestUpper = $candidate;
+                }
+            }
+        }
+
+        return $bestUpper;
+    }
+
+    /**
      * Deterministic version comparator supporting Magento patch suffixes (-p1, -p10)
      * as higher than the base release (2.4.7-p10 > 2.4.7-p2 > 2.4.7 > 2.4.7-rc1).
      */

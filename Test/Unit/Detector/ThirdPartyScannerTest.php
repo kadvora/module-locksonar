@@ -178,6 +178,97 @@ final class ThirdPartyScannerTest extends TestCase
         self::assertFalse($matcher->satisfies('8.2.2', $range));
     }
 
+    public function testResolveBranchFixedVersionAndPredisRangePrecision(): void
+    {
+        $matcher = new SemverMatcher();
+        $multiBranchRange = '<7.4.27|>=8.0,<8.0.15|>=8.1,<8.1.15|>=8.2,<8.2.2';
+
+        self::assertSame('7.4.27', $matcher->resolveBranchFixedVersion('7.4.26', $multiBranchRange, '8.2.2'));
+        self::assertSame('8.0.15', $matcher->resolveBranchFixedVersion('8.0.14', $multiBranchRange, '8.2.2'));
+        self::assertSame('8.1.15', $matcher->resolveBranchFixedVersion('8.1.14', $multiBranchRange, '8.2.2'));
+        self::assertSame('8.2.2', $matcher->resolveBranchFixedVersion('8.2.1', $multiBranchRange, '8.2.2'));
+
+        // Non-strict <= upper bound must fall back to advisory fixed_version
+        self::assertSame('3.6.1', $matcher->resolveBranchFixedVersion('3.6.0', '<=3.6.0', '3.6.1'));
+        self::assertSame('3.6.1', $matcher->resolveBranchFixedVersion('3.6.0', '>=3.0.0-RC1,<=3.6.0', '3.6.1'));
+        self::assertNull($matcher->resolveBranchFixedVersion('3.6.0', '<=3.6.0', null));
+
+        // Predis 2.4.1 must NOT match Predis 3.x range, while 3.0.0-RC1 and 3.6.0 MUST match
+        self::assertFalse($matcher->satisfies('2.4.1', '>=3.0.0-RC1,<=3.6.0'));
+        self::assertTrue($matcher->satisfies('3.0.0-RC1', '>=3.0.0-RC1,<=3.6.0'));
+        self::assertTrue($matcher->satisfies('3.6.0', '>=3.0.0-RC1,<=3.6.0'));
+        self::assertFalse($matcher->satisfies('3.6.1', '>=3.0.0-RC1,<=3.6.0'));
+    }
+
+    public function testThirdPartyScannerResolvesBranchFixedVersionAndAvoidsPredis241FalsePositive(): void
+    {
+        $composerLock = [
+            'packages' => [
+                ['name' => 'symfony/http-foundation', 'version' => 'v7.4.26'],
+                ['name' => 'predis/predis', 'version' => 'v2.4.1'],
+            ],
+        ];
+        file_put_contents($this->tempRoot . '/composer.lock', (string) json_encode($composerLock));
+
+        $advisories = [
+            [
+                'id' => 'LSN-PKSA-8c2p-bf47-97n3',
+                'composer_package' => 'symfony/http-foundation',
+                'magento_module_name' => '',
+                'cves' => ['CVE-2026-149628'],
+                'title' => 'UriSigner bypass',
+                'severity' => 'HIGH',
+                'cvss_score' => 7.5,
+                'actively_exploited' => false,
+                'vulnerable_version_range' => '<7.4.27|>=8.0,<8.0.15|>=8.1,<8.1.15|>=8.2,<8.2.2',
+                'fixed_version' => '8.2.2',
+                'remediation_status' => 'UPGRADE_REQUIRED',
+                'mitigations' => [],
+                'post_patch_hygiene' => ['required_if_exposed' => false, 'steps' => []],
+                'reference_urls' => ['https://symfony.com/cve-2026-149628'],
+                'published_at' => '2026-12-16T08:16:58Z',
+            ],
+            [
+                'id' => 'LSN-PKSA-f9j7-4qg7-xnh7',
+                'composer_package' => 'predis/predis',
+                'magento_module_name' => '',
+                'cves' => [],
+                'cwe' => 'CWE-93',
+                'title' => 'Predis 3.x CRLF injection',
+                'severity' => 'CRITICAL',
+                'cvss_score' => 9.8,
+                'actively_exploited' => false,
+                'vulnerable_version_range' => '>=3.0.0-RC1,<=3.6.0',
+                'fixed_version' => '3.6.1',
+                'remediation_status' => 'UPGRADE_REQUIRED',
+                'mitigations' => [],
+                'post_patch_hygiene' => ['required_if_exposed' => true, 'steps' => []],
+                'reference_urls' => ['https://github.com/predis/predis/security/advisories/GHSA-v32q-pmmw-cf38'],
+                'published_at' => '2026-09-17T20:44:11Z',
+            ],
+        ];
+
+        $scanner = $this->createScanner();
+        $findings = $scanner->scan($advisories, $this->tempRoot, [], []);
+
+        self::assertCount(1, $findings);
+        self::assertSame('LSN-PKSA-8c2p-bf47-97n3', $findings[0]->getId());
+        self::assertSame('7.4.26', $findings[0]->getInstalledVersion());
+        self::assertSame('7.4.27', $findings[0]->getFixedVersion());
+        self::assertSame('2026-12-16T08:16:58Z', $findings[0]->getPublishedAt());
+
+        // Now verify predis/predis 3.6.0 IS detected with fixed_version 3.6.1
+        file_put_contents(
+            $this->tempRoot . '/composer.lock',
+            (string) json_encode(['packages' => [['name' => 'predis/predis', 'version' => '3.6.0']]])
+        );
+        $predisFindings = $scanner->scan($advisories, $this->tempRoot, [], []);
+        self::assertCount(1, $predisFindings);
+        self::assertSame('LSN-PKSA-f9j7-4qg7-xnh7', $predisFindings[0]->getId());
+        self::assertSame('3.6.0', $predisFindings[0]->getInstalledVersion());
+        self::assertSame('3.6.1', $predisFindings[0]->getFixedVersion());
+    }
+
     private function removeDirectory(string $dir): void
     {
         if (!is_dir($dir)) {
