@@ -4,12 +4,12 @@
     <default>
         <locksonar>
             <general>
-                <enabled>1</enabled>
+                <enabled>0</enabled>
                 <store_label>Magento Store</store_label>
                 <cron_frequency>6h</cron_frequency>
                 <min_severity>IMPORTANT</min_severity>
                 <heartbeat_enabled>0</heartbeat_enabled>
-                <weekly_critical_reminder>1</weekly_critical_reminder>
+                <weekly_critical_reminder>0</weekly_critical_reminder>
             </general>
             <feed>
                 <mode>community</mode>

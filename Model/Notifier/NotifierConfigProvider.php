@@ -130,11 +130,6 @@ class NotifierConfigProvider
 
     public function isWeeklyCriticalReminderEnabled(): bool
     {
-        $raw = $this->scopeConfig->getValue(self::XML_PATH_WEEKLY_CRITICAL_REMINDER);
-        if ($raw === null || $raw === '') {
-            return true;
-        }
-
         return $this->scopeConfig->isSetFlag(self::XML_PATH_WEEKLY_CRITICAL_REMINDER);
     }
 

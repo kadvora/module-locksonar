@@ -12,7 +12,7 @@
                 <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Enable Passive Vigilance</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment>Enables scheduled read-only security scanning via Magento Cron. Does not modify storefront, checkout, or source files.</comment>
+                    <comment>Disabled by default (opt-in). Enables scheduled read-only security scanning via Magento Cron. Does not modify storefront, checkout, or source files.</comment>
                 </field>
                 <field id="store_label" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Store / Environment Label</label>
@@ -22,21 +22,33 @@
                     <label>Scan Cadence</label>
                     <source_model>Kadvora\LockSonar\Model\Config\Source\CronFrequency</source_model>
                     <comment>Interval between scheduled passive scans executed by Magento Cron.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
                 </field>
                 <field id="min_severity" translate="label comment" type="select" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Minimum Alert Severity</label>
                     <source_model>Kadvora\LockSonar\Model\Config\Source\MinSeverity</source_model>
                     <comment>Minimum vulnerability severity required to trigger outbound alert notifications.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
                 </field>
                 <field id="heartbeat_enabled" translate="label comment" type="select" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Enable Periodic Health Heartbeat</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment>Optionally send periodic status summaries confirming LockSonar vigilance is active even when no new vulnerabilities are detected.</comment>
+                    <comment>Disabled by default. Optionally send periodic status summaries confirming LockSonar vigilance is active even when no new vulnerabilities are detected.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
                 </field>
                 <field id="weekly_critical_reminder" translate="label comment" type="select" sortOrder="60" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Weekly Critical Exposure Reminder</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment>Re-notify configured channels once per week if CRITICAL active exposures remain unresolved.</comment>
+                    <comment>Disabled by default. Re-notify configured channels once per week if CRITICAL active exposures remain unresolved.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
                 </field>
             </group>
 
