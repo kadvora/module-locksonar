@@ -62,9 +62,10 @@ class EmailChannel implements NotificationChannelInterface
     public function send(ScanSnapshot $snapshot, string $eventType, string $recipientProfile): DeliveryResult
     {
         $storeLabel = $this->configProvider->getStoreLabel();
+        $storeUrl = $this->configProvider->getStoreBaseUrl();
         $subject = $this->messageFormatter->formatSubject($snapshot, $eventType, $recipientProfile, $storeLabel);
-        $plainBody = $this->messageFormatter->formatPlainText($snapshot, $eventType, $recipientProfile);
-        $htmlBody = $this->messageFormatter->formatHtml($snapshot, $eventType, $recipientProfile);
+        $plainBody = $this->messageFormatter->formatPlainText($snapshot, $eventType, $recipientProfile, $storeLabel, $storeUrl);
+        $htmlBody = $this->messageFormatter->formatHtml($snapshot, $eventType, $recipientProfile, $storeLabel, $storeUrl);
 
         return $this->deliverEmail($subject, $plainBody, $htmlBody, $eventType);
     }

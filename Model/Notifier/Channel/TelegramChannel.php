@@ -48,7 +48,13 @@ class TelegramChannel implements NotificationChannelInterface
 
     public function send(ScanSnapshot $snapshot, string $eventType, string $recipientProfile): DeliveryResult
     {
-        $html = $this->messageFormatter->formatTelegramHtml($snapshot, $eventType, $recipientProfile);
+        $html = $this->messageFormatter->formatTelegramHtml(
+            $snapshot,
+            $eventType,
+            $recipientProfile,
+            $this->configProvider->getStoreLabel(),
+            $this->configProvider->getStoreBaseUrl()
+        );
         return $this->postMessage($html, $eventType);
     }
 
@@ -57,7 +63,7 @@ class TelegramChannel implements NotificationChannelInterface
         $html = $this->messageFormatter->formatTestTelegramHtml(
             self::CODE,
             $this->configProvider->getStoreLabel(),
-            $this->configProvider->getBaseUrlHost()
+            $this->configProvider->getStoreBaseUrl()
         );
         return $this->postMessage($html, DeliveryResult::EVENT_TEST_ALERT);
     }

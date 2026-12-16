@@ -154,10 +154,12 @@ final class AlertChannelsIntegrationTest extends TestCase
         $chatId = '-1009988776655';
 
         $config = $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_STORE_LABEL => 'Acme ES Production',
             NotifierConfigProvider::XML_PATH_TELEGRAM_ENABLED => '1',
             NotifierConfigProvider::XML_PATH_TELEGRAM_BOT_TOKEN => $botToken,
             NotifierConfigProvider::XML_PATH_TELEGRAM_CHAT_ID => $chatId,
             NotifierConfigProvider::XML_PATH_TELEGRAM_RECIPIENT_PROFILE => 'technical',
+            'web/secure/base_url' => 'https://shop.acme.es/secret-admin/?token=leak',
         ]);
 
         // Realistic snapshot with 35 active findings (including UTF-8 characters & poisoned deployment commands)
@@ -200,10 +202,14 @@ final class AlertChannelsIntegrationTest extends TestCase
         self::assertTrue(mb_check_encoding($telegramText, 'UTF-8'));
         self::assertLessThanOrEqual(self::TELEGRAM_API_HARD_LIMIT, mb_strlen($telegramText, 'UTF-8'));
         self::assertLessThanOrEqual(3900, mb_strlen($telegramText, 'UTF-8'));
-        self::assertStringContainsString('more findings; open LockSonar Dashboard for full details)', $telegramText);
+        self::assertStringContainsString('Acme ES Production', $telegramText);
+        self::assertStringContainsString('https://shop.acme.es', $telegramText);
+        self::assertStringNotContainsString('secret-admin', $telegramText);
+        self::assertStringNotContainsString('token=leak', $telegramText);
+        self::assertStringContainsString('+30 more findings — open LockSonar Dashboard for full details', $telegramText);
 
         // Balanced Telegram HTML tags
-        foreach (['b', 'code', 'i'] as $tag) {
+        foreach (['b', 'code', 'i', 'blockquote'] as $tag) {
             self::assertSame(
                 preg_match_all('/<' . $tag . '>/', $telegramText),
                 preg_match_all('/<\/' . $tag . '>/', $telegramText),

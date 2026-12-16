@@ -115,6 +115,56 @@ class NotifierConfigProvider
         return 'localhost';
     }
 
+    /**
+     * Return a clean, secret-free origin URL (scheme://host[:port]) identifying the store.
+     */
+    public function getStoreBaseUrl(): string
+    {
+        $candidates = [];
+
+        try {
+            $store = $this->storeManager->getStore();
+            if ($store instanceof Store) {
+                $url = $store->getBaseUrl();
+                if (is_string($url) && trim($url) !== '') {
+                    $candidates[] = trim($url);
+                }
+            }
+        } catch (\Throwable) {
+            // Fall back to scopeConfig URLs below
+        }
+
+        foreach (['web/secure/base_url', 'web/unsecure/base_url'] as $path) {
+            $url = $this->getStringValue($path);
+            if ($url !== '') {
+                $candidates[] = $url;
+            }
+        }
+
+        foreach ($candidates as $url) {
+            $parts = parse_url($url);
+            if (!is_array($parts)) {
+                continue;
+            }
+            $host = is_string($parts['host'] ?? null) ? strtolower(trim($parts['host'])) : '';
+            if ($host === '') {
+                continue;
+            }
+            $scheme = is_string($parts['scheme'] ?? null) ? strtolower(trim($parts['scheme'])) : 'https';
+            if (!in_array($scheme, ['http', 'https'], true)) {
+                $scheme = 'https';
+            }
+            $port = isset($parts['port']) ? (int) $parts['port'] : null;
+            $portSuffix = ($port !== null && !(($scheme === 'https' && $port === 443) || ($scheme === 'http' && $port === 80)))
+                ? ':' . $port
+                : '';
+
+            return $scheme . '://' . $host . $portSuffix;
+        }
+
+        return $this->getBaseUrlHost();
+    }
+
     public function getMinSeverity(): string
     {
         $value = strtoupper($this->getStringValue(self::XML_PATH_MIN_SEVERITY));

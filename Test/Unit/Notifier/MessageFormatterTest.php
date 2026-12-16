@@ -30,21 +30,28 @@ final class MessageFormatterTest extends TestCase
         $techPlain = $formatter->formatPlainText(
             $snapshot,
             AlertDeduplicator::EVENT_SECURITY_ALERT,
-            MessageFormatter::PROFILE_TECHNICAL
+            MessageFormatter::PROFILE_TECHNICAL,
+            'Acme EU Prod',
+            'https://shop.acme.example'
         );
         $techHtml = $formatter->formatHtml(
             $snapshot,
             AlertDeduplicator::EVENT_SECURITY_ALERT,
-            MessageFormatter::PROFILE_TECHNICAL
+            MessageFormatter::PROFILE_TECHNICAL,
+            'Acme EU Prod',
+            'https://shop.acme.example'
         );
         $techTelegram = $formatter->formatTelegramHtml(
             $snapshot,
             AlertDeduplicator::EVENT_SECURITY_ALERT,
-            MessageFormatter::PROFILE_TECHNICAL
+            MessageFormatter::PROFILE_TECHNICAL,
+            'Acme EU Prod',
+            'https://shop.acme.example'
         );
 
-        // Technical profile includes CVEs, components, sequence_order, mitigations, and ineffective workarounds
-        foreach ([$techPlain, $techHtml, $techTelegram] as $output) {
+        // Technical email/plain includes Store identity, CVEs, components, sequence_order, mitigations, and ineffective workarounds
+        foreach ([$techPlain, $techHtml] as $output) {
+            self::assertStringContainsString('Acme EU Prod (https://shop.acme.example)', $output);
             self::assertStringContainsString('CVE-2025-54236', $output);
             self::assertStringContainsString('Magento_Webapi', $output);
             self::assertStringContainsString('#1', $output);
@@ -52,6 +59,19 @@ final class MessageFormatterTest extends TestCase
             self::assertStringContainsString('Disabling GraphQL alone does NOT mitigate REST exposure', $output);
             self::assertStringContainsString('deploy_mode', $output);
         }
+
+        // Technical Telegram keeps concise scannable cards with store URL & whitespace separation between findings
+        self::assertStringContainsString('Acme EU Prod', $techTelegram);
+        self::assertStringContainsString('https://shop.acme.example', $techTelegram);
+        self::assertStringContainsString('CVE-2025-54236', $techTelegram);
+        self::assertStringContainsString('Magento_Webapi', $techTelegram);
+        self::assertStringContainsString('(#1)', $techTelegram);
+        self::assertStringContainsString('Block unauthenticated REST session endpoints', $techTelegram);
+        self::assertStringContainsString('deploy_mode', $techTelegram);
+        self::assertStringContainsString('<blockquote>', $techTelegram);
+        self::assertStringContainsString("\n\n<b>IMPORTANT</b>", $techTelegram);
+        self::assertStringNotContainsString('#0', $techTelegram);
+        self::assertStringNotContainsString('CVEs: N/A', $techTelegram);
 
         $execPlain = $formatter->formatPlainText(
             $snapshot,
@@ -306,10 +326,10 @@ final class MessageFormatterTest extends TestCase
 
         self::assertTrue(mb_check_encoding($telegramHtml, 'UTF-8'), 'Truncated Telegram HTML must remain valid UTF-8.');
         self::assertLessThanOrEqual(3900, mb_strlen($telegramHtml, 'UTF-8'));
-        self::assertStringContainsString('more findings; open LockSonar Dashboard for full details)', $telegramHtml);
+        self::assertStringContainsString('+25 more findings — open LockSonar Dashboard for full details', $telegramHtml);
 
-        // Verify all Telegram HTML tags (<b>, <code>, <i>) are strictly balanced
-        foreach (['b', 'code', 'i'] as $tag) {
+        // Verify all Telegram HTML tags (<b>, <code>, <i>, <blockquote>) are strictly balanced
+        foreach (['b', 'code', 'i', 'blockquote'] as $tag) {
             $openCount = preg_match_all('/<' . $tag . '>/', $telegramHtml);
             $closeCount = preg_match_all('/<\/' . $tag . '>/', $telegramHtml);
             self::assertSame(
