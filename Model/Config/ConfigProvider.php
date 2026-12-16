@@ -19,6 +19,10 @@ class ConfigProvider
     public const XML_PATH_PUBLIC_KEY_HEX = 'locksonar/feed/public_key_hex';
     public const XML_PATH_BEARER_TOKEN = 'locksonar/feed/bearer_token';
     public const XML_PATH_STALE_THRESHOLD_HOURS = 'locksonar/feed/stale_threshold_hours';
+    public const XML_PATH_ALLOW_PRIVATE_NETWORK = 'locksonar/feed/allow_private_network';
+
+    public const DEFAULT_FEED_URL = 'https://raw.githubusercontent.com/kadvora/locksonar/main/threat-feed/dist/feed-v1.json';
+    public const DEFAULT_SIGNATURE_URL = 'https://raw.githubusercontent.com/kadvora/locksonar/main/threat-feed/dist/feed-v1.json.sig';
 
     public function __construct(
         private readonly ScopeConfigInterface $scopeConfig,
@@ -57,13 +61,18 @@ class ConfigProvider
     public function getFeedUrl(): string
     {
         $value = $this->scopeConfig->getValue(self::XML_PATH_FEED_URL);
-        return is_string($value) && trim($value) !== '' ? trim($value) : 'http://feed/feed-v1.json';
+        return is_string($value) && trim($value) !== '' ? trim($value) : self::DEFAULT_FEED_URL;
     }
 
     public function getSignatureUrl(): string
     {
         $value = $this->scopeConfig->getValue(self::XML_PATH_SIGNATURE_URL);
-        return is_string($value) && trim($value) !== '' ? trim($value) : 'http://feed/feed-v1.json.sig';
+        return is_string($value) && trim($value) !== '' ? trim($value) : self::DEFAULT_SIGNATURE_URL;
+    }
+
+    public function isPrivateFeedNetworkAllowed(): bool
+    {
+        return $this->scopeConfig->isSetFlag(self::XML_PATH_ALLOW_PRIVATE_NETWORK);
     }
 
     public function getPublicKeyHex(): string

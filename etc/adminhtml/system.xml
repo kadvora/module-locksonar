@@ -75,6 +75,11 @@
                         <field id="mode">pro</field>
                     </depends>
                 </field>
+                <field id="allow_private_network" translate="label comment" type="select" sortOrder="70" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Allow Private Network / HTTP Feed Mirror</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Disabled by default (strict HTTPS + public IPs only). Enable only for air-gapped internal mirrors or local Docker development.</comment>
+                </field>
             </group>
 
             <group id="alerts_email" translate="label" type="text" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">

@@ -13,6 +13,7 @@ use Kadvora\LockSonar\Api\ScanRunnerInterface;
 use Kadvora\LockSonar\Api\StateStorageInterface;
 use Kadvora\LockSonar\Model\Notification\AdminInboxNotifier;
 use Kadvora\LockSonar\Model\Posture\PostureAuditorPool;
+use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Psr\Log\LoggerInterface;
 
@@ -40,6 +41,8 @@ class ScanOrchestrator implements ScanRunnerInterface
         'adobe-commerce-cloud' => EnvironmentProfile::DIST_ADOBE_COMMERCE,
     ];
 
+    private readonly SecretRedactor $secretRedactor;
+
     public function __construct(
         private readonly DirectoryList $directoryList,
         private readonly EnvironmentFingerprinter $fingerprinter,
@@ -55,8 +58,10 @@ class ScanOrchestrator implements ScanRunnerInterface
         private readonly StateStorageInterface $stateStorage,
         private readonly LoggerInterface $logger,
         private readonly ?NotificationDispatcherInterface $notificationDispatcher = null,
-        private readonly ?AdminInboxNotifier $adminInboxNotifier = null
+        private readonly ?AdminInboxNotifier $adminInboxNotifier = null,
+        ?SecretRedactor $secretRedactor = null
     ) {
+        $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
     }
 
     public function run(bool $allowFeedReset = false): ScanSnapshot
@@ -117,7 +122,9 @@ class ScanOrchestrator implements ScanRunnerInterface
             try {
                 $this->adminInboxNotifier->notifyNewCriticalExposures($snapshot, $previousSnapshot);
             } catch (\Throwable $e) {
-                $this->logger->warning('[LockSonar] Admin inbox notification failed: ' . $e->getMessage());
+                $this->logger->warning(
+                    '[LockSonar] Admin inbox notification failed: ' . $this->secretRedactor->redact($e->getMessage())
+                );
             }
         }
 
@@ -125,7 +132,9 @@ class ScanOrchestrator implements ScanRunnerInterface
             try {
                 $this->notificationDispatcher->dispatchSnapshot($snapshot, $now);
             } catch (\Throwable $e) {
-                $this->logger->warning('[LockSonar] Notification dispatch failed: ' . $e->getMessage());
+                $this->logger->warning(
+                    '[LockSonar] Notification dispatch failed: ' . $this->secretRedactor->redact($e->getMessage())
+                );
             }
         }
 
@@ -250,7 +259,7 @@ class ScanOrchestrator implements ScanRunnerInterface
                 $this->normalizeStringList($advisory['ineffective_workarounds'] ?? []),
                 (bool) ($hygiene['required_if_exposed'] ?? false),
                 $this->normalizeStringList($hygiene['steps'] ?? []),
-                $this->normalizeStringList($advisory['official_urls'] ?? []),
+                $this->normalizeHttpsUrlList($advisory['official_urls'] ?? []),
                 $detectionSource,
                 null,
                 null,
@@ -455,6 +464,22 @@ class ScanOrchestrator implements ScanRunnerInterface
         }
 
         return $result;
+    }
+
+    /**
+     * @param mixed $values
+     * @return list<string>
+     */
+    private function normalizeHttpsUrlList(mixed $values): array
+    {
+        $urls = [];
+        foreach ($this->normalizeStringList($values) as $url) {
+            if (preg_match('/^https:\/\/\S+$/i', $url) === 1) {
+                $urls[] = $url;
+            }
+        }
+
+        return $urls;
     }
 
     /**

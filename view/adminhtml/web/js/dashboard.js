@@ -381,7 +381,11 @@ define(['jquery'], function ($) {
 
                 if (response && response.success) {
                     if (typeof response.dashboard_html === 'string' && response.dashboard_html !== '') {
-                        $contentWrap.html(response.dashboard_html);
+                        var parsedNodes = $.parseHTML(response.dashboard_html, document, false);
+                        $contentWrap.empty();
+                        if (parsedNodes && parsedNodes.length) {
+                            $contentWrap.append(parsedNodes);
+                        }
                         if (currentSortKey !== 'priority' || currentSortDir !== 'desc') {
                             applySort(currentSortKey, currentSortDir, currentSortLabel);
                         }

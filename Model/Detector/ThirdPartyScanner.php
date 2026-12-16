@@ -144,7 +144,7 @@ class ThirdPartyScanner
                 [],
                 (bool) ($hygiene['required_if_exposed'] ?? false),
                 $this->normalizeStringList($hygiene['steps'] ?? []),
-                $this->normalizeStringList($advisory['reference_urls'] ?? []),
+                $this->normalizeHttpsUrlList($advisory['reference_urls'] ?? []),
                 $detectionSource,
                 null,
                 null,
@@ -269,6 +269,23 @@ class ThirdPartyScanner
         }
 
         return $result;
+    }
+
+    /**
+     * @param mixed $values
+     * @return list<string>
+     */
+    private function normalizeHttpsUrlList(mixed $values): array
+    {
+        $urls = [];
+        foreach ($this->normalizeStringList($values) as $url) {
+            $trimmed = trim($url);
+            if (preg_match('/^https:\/\/\S+$/i', $trimmed) === 1) {
+                $urls[] = $trimmed;
+            }
+        }
+
+        return $urls;
     }
 
     /**

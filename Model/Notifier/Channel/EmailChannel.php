@@ -360,7 +360,8 @@ class EmailChannel implements NotificationChannelInterface
 
         $errorMessage = $this->secretRedactor->redact(
             $response->getError() ?? sprintf('HTTP %d from %s API.', $response->getStatusCode(), $provider),
-            [$apiKey]
+            [$apiKey],
+            [$endpoint]
         );
         $this->logger->error(
             sprintf('[LockSonar] Email (standalone_api:%s) delivery failed: %s', $provider, $errorMessage)

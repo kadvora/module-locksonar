@@ -58,6 +58,8 @@ class Brief extends Action implements HttpGetActionInterface
         $result->setHeader('Content-Type', $contentType, true);
         $result->setHeader('X-Content-Type-Options', 'nosniff', true);
         $result->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate', true);
+        $result->setHeader('Referrer-Policy', 'no-referrer', true);
+        $result->setHeader('X-Frame-Options', 'SAMEORIGIN', true);
 
         if ((string) $this->getRequest()->getParam('download', '') === '1') {
             $result->setHeader(

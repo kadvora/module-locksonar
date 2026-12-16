@@ -10,6 +10,30 @@ class CodeFingerprintVerifier
     public const MATCH_CONTAINS_STRING = 'contains_string';
     public const MATCH_NOT_CONTAINS_STRING = 'not_contains_string';
     public const MATCH_SHA256 = 'sha256';
+    public const MAX_FILE_BYTES = 2097152; // 2 MB
+
+    /** @var list<string> */
+    private const ALLOWED_ROOT_PREFIXES = [
+        'vendor/',
+        'app/code/',
+        'lib/',
+    ];
+
+    /** @var list<string> */
+    private const DENIED_BASENAMES = [
+        'env.php',
+        'auth.json',
+        '.env',
+    ];
+
+    /** @var list<string> */
+    private const DENIED_EXTENSIONS = [
+        '.key',
+        '.pem',
+        '.p12',
+        '.pfx',
+        '.crt',
+    ];
 
     public function __construct(
         private readonly LoggerInterface $logger
@@ -22,7 +46,8 @@ class CodeFingerprintVerifier
      * Returns:
      * - true: file exists safely inside project root and satisfies fingerprint
      * - false: file exists safely inside project root and does NOT satisfy fingerprint
-     * - null: path rejected (traversal / symlink escape / absolute path) or file unreadable/unsupported match_type
+     * - null: path rejected (traversal / symlink escape / disallowed prefix / sensitive file / oversize)
+     *         or file unreadable/unsupported match_type
      */
     public function verifySingle(
         string $projectRoot,
@@ -35,8 +60,14 @@ class CodeFingerprintVerifier
             return null;
         }
 
-        $content = @file_get_contents($resolvedPath);
-        if ($content === false) {
+        $size = @filesize($resolvedPath);
+        if ($size === false || $size > self::MAX_FILE_BYTES) {
+            $this->logger->warning('[LockSonar] Skipped fingerprint file exceeding maximum allowed size.');
+            return null;
+        }
+
+        $content = @file_get_contents($resolvedPath, false, null, 0, self::MAX_FILE_BYTES + 1);
+        if ($content === false || strlen($content) > self::MAX_FILE_BYTES) {
             return null;
         }
 
@@ -96,7 +127,7 @@ class CodeFingerprintVerifier
     }
 
     /**
-     * Strict anti-path-traversal and anti-symlink-escape resolver.
+     * Strict anti-path-traversal, anti-symlink-escape, and code-directory-scoped resolver.
      */
     public function resolveSafePath(string $projectRoot, string $relativePath): ?string
     {
@@ -116,6 +147,12 @@ class CodeFingerprintVerifier
                 $this->logger->warning('[LockSonar] Rejected path traversal segment in fingerprint check.');
                 return null;
             }
+        }
+
+        $normalizedRelative = implode('/', $segments);
+        if (!$this->isAllowedCodePath($normalizedRelative)) {
+            $this->logger->warning('[LockSonar] Rejected non-code or sensitive path in fingerprint check.');
+            return null;
         }
 
         $realRoot = realpath($projectRoot);
@@ -139,6 +176,40 @@ class CodeFingerprintVerifier
             return null;
         }
 
+        $resolvedRelative = str_replace(DIRECTORY_SEPARATOR, '/', substr($realTarget, strlen($normalizedRoot)));
+        if (!$this->isAllowedCodePath($resolvedRelative)) {
+            $this->logger->warning('[LockSonar] Rejected symlink targeting non-code or sensitive path.');
+            return null;
+        }
+
         return $realTarget;
+    }
+
+    private function isAllowedCodePath(string $normalizedRelative): bool
+    {
+        $lower = strtolower($normalizedRelative);
+        $allowedPrefixMatched = false;
+        foreach (self::ALLOWED_ROOT_PREFIXES as $prefix) {
+            if (str_starts_with($lower, $prefix)) {
+                $allowedPrefixMatched = true;
+                break;
+            }
+        }
+        if (!$allowedPrefixMatched) {
+            return false;
+        }
+
+        $basename = strtolower(basename($lower));
+        if (in_array($basename, self::DENIED_BASENAMES, true) || str_starts_with($basename, '.env.')) {
+            return false;
+        }
+
+        foreach (self::DENIED_EXTENSIONS as $ext) {
+            if (str_ends_with($basename, $ext)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

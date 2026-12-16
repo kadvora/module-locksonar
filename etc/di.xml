@@ -31,6 +31,12 @@
         </arguments>
     </type>
 
+    <type name="Kadvora\LockSonar\Model\Feed\CurlHttpFetcher">
+        <arguments>
+            <argument name="configProvider" xsi:type="object">Kadvora\LockSonar\Model\Config\ConfigProvider</argument>
+        </arguments>
+    </type>
+
     <type name="Kadvora\LockSonar\Model\Feed\FeedClient">
         <arguments>
             <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>

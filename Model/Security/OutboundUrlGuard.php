@@ -380,16 +380,19 @@ class OutboundUrlGuard
             return $trimmed;
         }
 
-        $withoutTrailingDot = rtrim($trimmed, '.');
-        if ($withoutTrailingDot === '') {
+        if (
+            str_starts_with($trimmed, '.')
+            || str_ends_with($trimmed, '.')
+            || str_contains($trimmed, '..')
+        ) {
             return '';
         }
 
-        if (preg_match('/^[a-z0-9._-]+$/', $withoutTrailingDot) !== 1) {
+        if (preg_match('/^[a-z0-9._-]+$/', $trimmed) !== 1) {
             return '';
         }
 
-        return $withoutTrailingDot;
+        return $trimmed;
     }
 
     private function stripIpv6Brackets(string $host): string

@@ -6,6 +6,7 @@ namespace Kadvora\LockSonar\Model\Posture;
 use Kadvora\LockSonar\Api\Data\PostureResult;
 use Kadvora\LockSonar\Api\PostureCheckInterface;
 use Kadvora\LockSonar\Api\StateStorageInterface;
+use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Magento\Framework\App\ResourceConnection;
 use Psr\Log\LoggerInterface;
 
@@ -13,11 +14,15 @@ class PrivilegedAccountsMetadataCheck implements PostureCheckInterface
 {
     public const CHECK_ID = 'privileged_accounts_metadata';
 
+    private readonly SecretRedactor $secretRedactor;
+
     public function __construct(
         private readonly ResourceConnection $resourceConnection,
         private readonly StateStorageInterface $stateStorage,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        ?SecretRedactor $secretRedactor = null
     ) {
+        $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
     }
 
     public function getCheckId(): string
@@ -83,7 +88,10 @@ class PrivilegedAccountsMetadataCheck implements PostureCheckInterface
                 ? $integrationRow['latest_created']
                 : null;
         } catch (\Throwable $exception) {
-            $this->logger->warning('[LockSonar] Privileged accounts metadata query failed: ' . $exception->getMessage());
+            $this->logger->warning(
+                '[LockSonar] Privileged accounts metadata query failed: '
+                . $this->secretRedactor->redact($exception->getMessage())
+            );
             return new PostureResult(
                 self::CHECK_ID,
                 'Privileged Accounts & Wildcard Integrations Drift',

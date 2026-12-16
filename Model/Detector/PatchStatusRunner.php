@@ -3,17 +3,24 @@ declare(strict_types=1);
 
 namespace Kadvora\LockSonar\Model\Detector;
 
+use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Psr\Log\LoggerInterface;
 
 class PatchStatusRunner
 {
     public const TIMEOUT_SECONDS = 15;
+    public const MAX_STDOUT_BYTES = 2097152; // 2 MB
+    public const MAX_STDERR_BYTES = 8192;    // 8 KB
+
+    private readonly SecretRedactor $secretRedactor;
 
     public function __construct(
         private readonly DirectoryList $directoryList,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        ?SecretRedactor $secretRedactor = null
     ) {
+        $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
     }
 
     /**
@@ -60,13 +67,26 @@ class PatchStatusRunner
 
         $stdout = '';
         $stderr = '';
+        $stdoutOverflow = false;
         $deadline = microtime(true) + self::TIMEOUT_SECONDS;
         $timedOut = false;
 
         while (true) {
             $status = proc_get_status($process);
-            $stdout .= (string) stream_get_contents($pipes[1]);
-            $stderr .= (string) stream_get_contents($pipes[2]);
+            $stdoutChunk = (string) stream_get_contents($pipes[1]);
+            if ($stdoutChunk !== '') {
+                if (strlen($stdout) + strlen($stdoutChunk) > self::MAX_STDOUT_BYTES) {
+                    $stdoutOverflow = true;
+                    proc_terminate($process, 9);
+                    break;
+                }
+                $stdout .= $stdoutChunk;
+            }
+
+            $stderrChunk = (string) stream_get_contents($pipes[2]);
+            if ($stderrChunk !== '' && strlen($stderr) < self::MAX_STDERR_BYTES) {
+                $stderr .= substr($stderrChunk, 0, self::MAX_STDERR_BYTES - strlen($stderr));
+            }
 
             if (!$status['running']) {
                 break;
@@ -87,11 +107,25 @@ class PatchStatusRunner
             @stream_select($read, $write, $except, $sec, $usec);
         }
 
-        $stdout .= (string) stream_get_contents($pipes[1]);
-        $stderr .= (string) stream_get_contents($pipes[2]);
+        if (!$stdoutOverflow) {
+            $tailStdout = (string) stream_get_contents($pipes[1], self::MAX_STDOUT_BYTES - strlen($stdout) + 1);
+            if (strlen($stdout) + strlen($tailStdout) > self::MAX_STDOUT_BYTES) {
+                $stdoutOverflow = true;
+            } else {
+                $stdout .= $tailStdout;
+            }
+        }
+        if (strlen($stderr) < self::MAX_STDERR_BYTES) {
+            $stderr .= (string) stream_get_contents($pipes[2], self::MAX_STDERR_BYTES - strlen($stderr));
+        }
         fclose($pipes[1]);
         fclose($pipes[2]);
         $exitCode = proc_close($process);
+
+        if ($stdoutOverflow) {
+            $this->logger->warning('[LockSonar] patch-status output exceeded maximum allowed buffer.');
+            return $this->unavailable('patch-status output exceeded maximum allowed size.');
+        }
 
         if ($timedOut) {
             $this->logger->warning('[LockSonar] patch-status timed out after 15 seconds.');
@@ -99,7 +133,9 @@ class PatchStatusRunner
         }
 
         if ($exitCode !== 0 && trim($stdout) === '') {
-            $this->logger->warning('[LockSonar] patch-status exited non-zero: ' . trim($stderr));
+            $this->logger->warning(
+                '[LockSonar] patch-status exited non-zero: ' . $this->secretRedactor->redact(trim($stderr))
+            );
             return $this->unavailable('patch-status exited with code ' . $exitCode);
         }
 

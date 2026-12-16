@@ -7,6 +7,7 @@ use Kadvora\LockSonar\Api\Data\Finding;
 use Kadvora\LockSonar\Api\Data\PostureResult;
 use Kadvora\LockSonar\Api\Data\ScanSnapshot;
 use Kadvora\LockSonar\Api\ScanRunnerInterface;
+use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Kadvora\LockSonar\ViewModel\DashboardViewModel;
 use Magento\Backend\App\Action;
 use Magento\Backend\App\Action\Context;
@@ -22,6 +23,8 @@ class Run extends Action implements HttpPostActionInterface
 {
     public const ADMIN_RESOURCE = 'Kadvora_LockSonar::scan';
 
+    private readonly SecretRedactor $secretRedactor;
+
     public function __construct(
         Context $context,
         private readonly JsonFactory $resultJsonFactory,
@@ -29,14 +32,18 @@ class Run extends Action implements HttpPostActionInterface
         private readonly ScanRunnerInterface $scanRunner,
         private readonly LayoutFactory $layoutFactory,
         private readonly DashboardViewModel $dashboardViewModel,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        ?SecretRedactor $secretRedactor = null
     ) {
         parent::__construct($context);
+        $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
     }
 
     public function execute(): ResultInterface
     {
         $result = $this->resultJsonFactory->create();
+        $result->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate', true);
+        $result->setHeader('X-Content-Type-Options', 'nosniff', true);
 
         if (!$this->formKeyValidator->validate($this->getRequest())) {
             $result->setHttpResponseCode(403);
@@ -86,7 +93,10 @@ class Run extends Action implements HttpPostActionInterface
             ]);
         } catch (\Throwable $exception) {
             $this->logger->error(
-                sprintf('[LockSonar] Manual Adminhtml scan failed: %s', $exception->getMessage())
+                sprintf(
+                    '[LockSonar] Manual Adminhtml scan failed: %s',
+                    $this->secretRedactor->redact($exception->getMessage())
+                )
             );
             $result->setHttpResponseCode(500);
             return $result->setData([

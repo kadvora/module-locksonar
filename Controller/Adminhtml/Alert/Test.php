@@ -41,6 +41,8 @@ class Test extends Action implements HttpPostActionInterface
     public function execute(): ResultInterface
     {
         $result = $this->resultJsonFactory->create();
+        $result->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate', true);
+        $result->setHeader('X-Content-Type-Options', 'nosniff', true);
 
         if (!$this->formKeyValidator->validate($this->getRequest())) {
             $result->setHttpResponseCode(403);

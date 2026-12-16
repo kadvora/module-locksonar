@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Kadvora\LockSonar\Model\Feed;
 
+use Kadvora\LockSonar\Model\Config\ConfigProvider;
 use Kadvora\LockSonar\Model\Security\OutboundUrlGuard;
 use Kadvora\LockSonar\Model\Security\SecretRedactor;
 
@@ -13,13 +14,16 @@ class CurlHttpFetcher implements HttpFetcherInterface
 
     private readonly OutboundUrlGuard $urlGuard;
     private readonly SecretRedactor $secretRedactor;
+    private readonly ?ConfigProvider $configProvider;
 
     public function __construct(
         ?OutboundUrlGuard $urlGuard = null,
-        ?SecretRedactor $secretRedactor = null
+        ?SecretRedactor $secretRedactor = null,
+        ?ConfigProvider $configProvider = null
     ) {
         $this->urlGuard = $urlGuard ?? new OutboundUrlGuard();
         $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
+        $this->configProvider = $configProvider;
     }
 
     /**
@@ -27,7 +31,12 @@ class CurlHttpFetcher implements HttpFetcherInterface
      */
     public function get(string $url, array $headers = [], int $timeoutSeconds = 5): HttpResponse
     {
-        $validation = $this->urlGuard->validateUrl($url, ['https', 'http'], [80, 443], true);
+        $trimmedUrl = trim($url);
+        $allowPrivate = $this->configProvider !== null && $this->configProvider->isPrivateFeedNetworkAllowed();
+        $allowedSchemes = $allowPrivate ? ['https', 'http'] : ['https'];
+        $allowedPorts = $allowPrivate ? [80, 443] : [443];
+
+        $validation = $this->urlGuard->validateUrl($trimmedUrl, $allowedSchemes, $allowedPorts, $allowPrivate);
         if (!$validation->isValid()) {
             return new HttpResponse(
                 0,
@@ -37,7 +46,7 @@ class CurlHttpFetcher implements HttpFetcherInterface
         }
 
         $effectiveTimeout = min(max($timeoutSeconds, 1), self::MAX_TIMEOUT_SECONDS);
-        $handle = curl_init($url);
+        $handle = curl_init($trimmedUrl);
         if ($handle === false) {
             return new HttpResponse(0, '', 'Failed to initialize cURL handle.');
         }
@@ -91,8 +100,10 @@ class CurlHttpFetcher implements HttpFetcherInterface
             }
         }
 
-        if (defined('CURLOPT_PROTOCOLS')) {
-            $options[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+        if (defined('CURLOPT_PROTOCOLS_STR')) {
+            $options[CURLOPT_PROTOCOLS_STR] = $allowPrivate ? 'http,https' : 'https';
+        } elseif (defined('CURLOPT_PROTOCOLS')) {
+            $options[CURLOPT_PROTOCOLS] = $allowPrivate ? (CURLPROTO_HTTP | CURLPROTO_HTTPS) : CURLPROTO_HTTPS;
         }
 
         curl_setopt_array($handle, $options);

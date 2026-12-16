@@ -179,6 +179,21 @@ final class CodeFingerprintVerifierTest extends TestCase
         ]));
     }
 
+    public function testRejectsSensitiveAndNonCodeFilesInsideProjectRoot(): void
+    {
+        mkdir($this->tempRoot . '/app/etc', 0755, true);
+        file_put_contents($this->tempRoot . '/app/etc/env.php', "<?php return ['crypt' => ['key' => 'super-secret']];");
+        file_put_contents($this->tempRoot . '/.env', 'SECRET=123');
+        file_put_contents($this->tempRoot . '/auth.json', '{"http-basic":{}}');
+        mkdir($this->tempRoot . '/vendor/example', 0755, true);
+        file_put_contents($this->tempRoot . '/vendor/example/private.key', 'SECRET_KEY');
+
+        self::assertNull($this->verifier->verifySingle($this->tempRoot, 'app/etc/env.php', CodeFingerprintVerifier::MATCH_CONTAINS_STRING, 'super-secret'));
+        self::assertNull($this->verifier->verifySingle($this->tempRoot, '.env', CodeFingerprintVerifier::MATCH_CONTAINS_STRING, 'SECRET'));
+        self::assertNull($this->verifier->verifySingle($this->tempRoot, 'auth.json', CodeFingerprintVerifier::MATCH_CONTAINS_STRING, 'http-basic'));
+        self::assertNull($this->verifier->verifySingle($this->tempRoot, 'vendor/example/private.key', CodeFingerprintVerifier::MATCH_CONTAINS_STRING, 'SECRET_KEY'));
+    }
+
     private function removeDirectory(string $dir): void
     {
         if (!is_dir($dir)) {

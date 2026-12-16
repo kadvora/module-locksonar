@@ -143,4 +143,14 @@ final class OutboundUrlGuardTest extends TestCase
             );
         }
     }
+
+    public function testRejectsTrailingDotAndMalformedFqdnHostsToPreventDnsPinningBypass(): void
+    {
+        $guard = new OutboundUrlGuard(static fn (string $host): array => ['93.184.216.34']);
+
+        self::assertFalse($guard->validateUrl('https://example.com./webhook')->isValid());
+        self::assertFalse($guard->validateUrl('https://.example.com/webhook')->isValid());
+        self::assertFalse($guard->validateUrl('https://a..example.com/webhook')->isValid());
+        self::assertTrue($guard->validateUrl('https://example.com/webhook')->isValid());
+    }
 }

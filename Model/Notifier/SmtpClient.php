@@ -301,16 +301,28 @@ class SmtpClient
         return $response['message'];
     }
 
+    private const MAX_RESPONSE_LINES = 64;
+    private const MAX_RESPONSE_BYTES = 16384;
+
     /**
      * @param resource $socket
      * @return array{code: int, message: string}
      */
-    private function readResponse($socket): array
+    private function readResponse($socket, int $timeoutSeconds = 6): array
     {
         $lines = [];
         $code = 0;
+        $totalBytes = 0;
+        $deadline = microtime(true) + max(1, $timeoutSeconds);
 
         while (true) {
+            if (microtime(true) >= $deadline) {
+                throw new \RuntimeException('SMTP server response exceeded global deadline.');
+            }
+            if (count($lines) >= self::MAX_RESPONSE_LINES) {
+                throw new \RuntimeException('SMTP server response exceeded maximum line limit.');
+            }
+
             $line = fgets($socket, 2048);
             if ($line === false) {
                 $meta = stream_get_meta_data($socket);
@@ -318,6 +330,11 @@ class SmtpClient
                     throw new \RuntimeException('SMTP server response timed out.');
                 }
                 throw new \RuntimeException('SMTP connection closed unexpectedly.');
+            }
+
+            $totalBytes += strlen($line);
+            if ($totalBytes > self::MAX_RESPONSE_BYTES) {
+                throw new \RuntimeException('SMTP server response exceeded maximum size limit.');
             }
 
             $lines[] = rtrim($line, "\r\n");
@@ -367,7 +384,7 @@ class SmtpClient
         string $clientHost
     ): string {
         $boundary = 'locksonar_' . bin2hex(random_bytes(12));
-        $cleanFromName = $this->encodeHeaderValue($fromName);
+        $cleanFromName = $this->encodeHeaderValue($fromName, true);
         $fromHeader = $cleanFromName !== ''
             ? sprintf('%s <%s>', $cleanFromName, $fromEmail)
             : $fromEmail;
@@ -399,7 +416,7 @@ class SmtpClient
         return implode("\r\n", $headers) . "\r\n\r\n" . implode("\r\n", $parts);
     }
 
-    private function encodeHeaderValue(string $value): string
+    private function encodeHeaderValue(string $value, bool $isAddressDisplayName = false): string
     {
         $clean = trim(str_replace(["\r", "\n"], ' ', $value));
         if ($clean === '') {
@@ -407,6 +424,10 @@ class SmtpClient
         }
 
         if (preg_match('/[^\x20-\x7E]/', $clean) === 1) {
+            return '=?UTF-8?B?' . base64_encode($clean) . '?=';
+        }
+
+        if ($isAddressDisplayName && preg_match('/[()<>\[\]:;@\\\\,"]/', $clean) === 1) {
             return '=?UTF-8?B?' . base64_encode($clean) . '?=';
         }
 

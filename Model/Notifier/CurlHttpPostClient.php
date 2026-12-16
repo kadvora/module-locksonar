@@ -32,7 +32,8 @@ class CurlHttpPostClient implements HttpPostClientInterface
         array $headers = [],
         int $timeoutSeconds = self::MAX_TIMEOUT_SECONDS
     ): HttpResponse {
-        $validation = $this->urlGuard->validateUrl($url, ['https'], [443], false);
+        $trimmedUrl = trim($url);
+        $validation = $this->urlGuard->validateUrl($trimmedUrl, ['https'], [443], false);
         if (!$validation->isValid()) {
             return new HttpResponse(
                 0,
@@ -42,7 +43,7 @@ class CurlHttpPostClient implements HttpPostClientInterface
         }
 
         $effectiveTimeout = min(max($timeoutSeconds, 1), self::MAX_TIMEOUT_SECONDS);
-        $handle = curl_init($url);
+        $handle = curl_init($trimmedUrl);
         if ($handle === false) {
             return new HttpResponse(0, '', 'Failed to initialize cURL handle.');
         }
@@ -114,7 +115,9 @@ class CurlHttpPostClient implements HttpPostClientInterface
             }
         }
 
-        if (defined('CURLOPT_PROTOCOLS')) {
+        if (defined('CURLOPT_PROTOCOLS_STR')) {
+            $options[CURLOPT_PROTOCOLS_STR] = 'https';
+        } elseif (defined('CURLOPT_PROTOCOLS')) {
             $options[CURLOPT_PROTOCOLS] = CURLPROTO_HTTPS;
         }
 
