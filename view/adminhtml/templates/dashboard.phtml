@@ -27,7 +27,7 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
             </div>
             <p class="ls-topbar-sub">
                 <?php if ($snapshot !== null): ?>
-                    <?= $escaper->escapeHtml(__('Last passive snapshot (UTC): %1', $snapshot->getScannedAt())) ?>
+                    <?= $escaper->escapeHtml(__('Last snapshot: %1', $viewModel->formatUtcDateTime($snapshot->getScannedAt()))) ?>
                 <?php else: ?>
                     <?= $escaper->escapeHtml(__('No scan snapshot recorded yet. Run a passive scan or wait for the scheduled cron job.')) ?>
                 <?php endif; ?>
@@ -43,7 +43,20 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
         </div>
     </header>
 
-    <div class="ls-toast-region" data-role="ls-toast" role="status" aria-live="polite" hidden="hidden"></div>
+    <div class="ls-toast-viewport" aria-live="polite" aria-atomic="true">
+        <div class="ls-toast" data-role="ls-toast" role="status" hidden="hidden">
+            <div class="ls-toast-accent" aria-hidden="true"></div>
+            <div class="ls-toast-content">
+                <strong class="ls-toast-title" data-role="ls-toast-title"></strong>
+                <span class="ls-toast-detail" data-role="ls-toast-detail"></span>
+            </div>
+            <button type="button"
+                    class="ls-toast-close"
+                    data-role="ls-toast-close"
+                    aria-label="<?= $escaper->escapeHtmlAttr(__('Dismiss notification')) ?>">&times;</button>
+            <div class="ls-toast-progress" data-role="ls-toast-progress" aria-hidden="true"></div>
+        </div>
+    </div>
 
     <?php if ($snapshot === null): ?>
         <section class="ls-panel ls-empty-onboarding">
@@ -107,7 +120,7 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
                     <span class="ls-badge ls-badge-info">PHP <?= $escaper->escapeHtml($env->getPhpVersion()) ?></span>
                 </div>
                 <div class="ls-kpi-title">
-                    <?= $escaper->escapeHtml($env->getDistribution()) ?>
+                    <?= $escaper->escapeHtml($viewModel->formatDistributionLabel($env->getDistribution())) ?>
                     <strong><?= $escaper->escapeHtml($env->getBaseVersion() !== '' ? $env->getBaseVersion() : 'unknown') ?></strong>
                 </div>
                 <div class="ls-kpi-meta">
@@ -128,7 +141,7 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
                             <?= $escaper->escapeHtml($feed->isSignatureValid() ? 'VALID' : 'INVALID') ?>
                         </span>
                         <?php if ($feed->isStale()): ?>
-                            <span class="ls-badge ls-badge-warn">STALE_FEED</span>
+                            <span class="ls-badge ls-badge-warn">STALE</span>
                         <?php else: ?>
                             <span class="ls-badge ls-badge-info">FRESH</span>
                         <?php endif; ?>
@@ -139,35 +152,35 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
                     <span class="ls-mono">#<?= (int) $feed->getSequenceNumber() ?></span>
                 </div>
                 <div class="ls-kpi-meta">
-                    <span><?= $escaper->escapeHtml(__('Generated: %1', $feed->getGeneratedAt() !== '' ? $feed->getGeneratedAt() : 'n/a')) ?></span>
+                    <span><?= $escaper->escapeHtml(__('Updated %1', $viewModel->formatUtcDateTime($feed->getGeneratedAt()))) ?></span>
                 </div>
             </article>
 
-            <!-- KPI 4: Quick Actions -->
+            <!-- KPI 4: Posture Summary & Manual Scan -->
             <article class="ls-kpi-card ls-kpi-actions-card">
                 <div class="ls-kpi-head">
-                    <span class="ls-kpi-label"><?= $escaper->escapeHtml(__('Quick Actions')) ?></span>
-                    <span class="ls-badge ls-badge-neutral">
+                    <span class="ls-kpi-label"><?= $escaper->escapeHtml(__('Posture & On-Demand Scan')) ?></span>
+                    <span class="ls-badge <?= $kpi['posture_fail'] > 0 ? 'ls-badge-fail' : ($kpi['posture_warn'] > 0 ? 'ls-badge-warn' : 'ls-badge-pass') ?>">
                         <?= $escaper->escapeHtml(__('PCI %1/%2', $kpi['posture_pass'], $kpi['posture_total'])) ?>
                     </span>
+                </div>
+                <div class="ls-kpi-meta">
+                    <?php if ($kpi['posture_fail'] > 0): ?>
+                        <span><?= $escaper->escapeHtml(__('%1 control(s) need attention', $kpi['posture_fail'] + $kpi['posture_warn'])) ?></span>
+                    <?php else: ?>
+                        <span><?= $escaper->escapeHtml(__('All defensive posture checks passed')) ?></span>
+                    <?php endif; ?>
                 </div>
                 <div class="ls-quick-action-buttons">
                     <?php if ($viewModel->canRunScan()): ?>
                         <button type="button"
                                 class="ls-btn ls-btn-primary ls-btn-block"
                                 data-role="ls-run-scan">
-                            <?= $escaper->escapeHtml(__('Run Scan Now')) ?>
+                            <span class="ls-btn-spinner" aria-hidden="true"></span>
+                            <span data-role="ls-btn-label"><?= $escaper->escapeHtml(__('Run Scan Now')) ?></span>
                         </button>
                     <?php else: ?>
                         <span class="ls-muted"><?= $escaper->escapeHtml(__('Manual scan restricted by ACL')) ?></span>
-                    <?php endif; ?>
-                    <?php if ($viewModel->canExportReports()): ?>
-                        <a class="ls-btn ls-btn-secondary ls-btn-block"
-                           href="<?= $escaper->escapeUrl($viewModel->getExecutiveReportUrl()) ?>"
-                           target="_blank"
-                           rel="noopener noreferrer">
-                            <?= $escaper->escapeHtml(__('Printable Executive Report')) ?>
-                        </a>
                     <?php endif; ?>
                 </div>
             </article>
@@ -440,7 +453,7 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
                                                 <span class="ls-badge ls-badge-neutral">THIRD-PARTY</span>
                                             <?php endif; ?>
                                             <span class="ls-source-label">
-                                                <?= $escaper->escapeHtml(__('Detected via: %1', $finding->getDetectionSource())) ?>
+                                                <?= $escaper->escapeHtml(__('Source: %1', $viewModel->formatDetectionSourceLabel($finding->getDetectionSource()))) ?>
                                             </span>
                                         </div>
                                     </td>
@@ -448,7 +461,7 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
                                         <?php if ($finding->getExposureDays() !== null): ?>
                                             <strong class="ls-exposure-days"><?= (int) $finding->getExposureDays() ?>d</strong>
                                             <?php if ($finding->getFirstExposedAt() !== null): ?>
-                                                <div class="ls-muted ls-small"><?= $escaper->escapeHtml($finding->getFirstExposedAt()) ?></div>
+                                                <div class="ls-muted ls-small"><?= $escaper->escapeHtml(__('Since %1', $viewModel->formatUtcDate($finding->getFirstExposedAt()))) ?></div>
                                             <?php endif; ?>
                                         <?php else: ?>
                                             <span class="ls-muted">&mdash;</span>

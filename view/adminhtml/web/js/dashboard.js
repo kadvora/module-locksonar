@@ -1,25 +1,129 @@
 define(['jquery'], function ($) {
     'use strict';
 
+    var STORAGE_KEY = 'locksonar_post_reload_toast';
+
     return function (config, element) {
         var $root = $(element);
         var $toast = $root.find('[data-role="ls-toast"]');
-        var toastTimer = null;
+        var $toastTitle = $toast.find('[data-role="ls-toast-title"]');
+        var $toastDetail = $toast.find('[data-role="ls-toast-detail"]');
+        var $toastProgress = $toast.find('[data-role="ls-toast-progress"]');
+        var hideTimer = null;
+        var finishHideTimer = null;
+        var remainingMs = 0;
+        var timerStartedAt = 0;
+        var activeDurationMs = 0;
 
-        function showToast(message, tone) {
-            if (toastTimer !== null) {
-                window.clearTimeout(toastTimer);
+        function clearTimers() {
+            if (hideTimer !== null) {
+                window.clearTimeout(hideTimer);
+                hideTimer = null;
             }
+            if (finishHideTimer !== null) {
+                window.clearTimeout(finishHideTimer);
+                finishHideTimer = null;
+            }
+        }
+
+        function dismissToast() {
+            clearTimers();
+            $toast.removeClass('is-visible');
+            finishHideTimer = window.setTimeout(function () {
+                $toast.attr('hidden', 'hidden').removeClass('ls-toast-pass ls-toast-warn ls-toast-fail ls-toast-info is-sticky');
+            }, 220);
+        }
+
+        function startDismissTimer(durationMs) {
+            if (durationMs <= 0) {
+                return;
+            }
+            remainingMs = durationMs;
+            timerStartedAt = Date.now();
+            hideTimer = window.setTimeout(dismissToast, durationMs);
+        }
+
+        function showToast(title, detail, tone, durationMs) {
+            clearTimers();
+            var ms = typeof durationMs === 'number' ? durationMs : 6000;
+            activeDurationMs = ms;
 
             $toast
-                .removeClass('ls-toast-pass ls-toast-fail ls-toast-info')
-                .addClass('ls-toast-' + (tone || 'info'))
-                .text(message)
-                .removeAttr('hidden');
+                .removeClass('ls-toast-pass ls-toast-warn ls-toast-fail ls-toast-info is-visible is-sticky is-paused')
+                .addClass('ls-toast-' + (tone || 'info'));
 
-            toastTimer = window.setTimeout(function () {
-                $toast.attr('hidden', 'hidden');
-            }, 6000);
+            if (ms <= 0) {
+                $toast.addClass('is-sticky');
+            }
+
+            $toastTitle.text(title || '');
+            if (detail) {
+                $toastDetail.text(detail).removeAttr('hidden');
+            } else {
+                $toastDetail.text('').attr('hidden', 'hidden');
+            }
+
+            /* Restart CSS countdown progress bar cleanly */
+            $toastProgress.css({ animation: 'none' });
+            $toast.removeAttr('hidden');
+            if ($toastProgress.length && $toastProgress[0]) {
+                void $toastProgress[0].offsetWidth;
+            }
+
+            if (ms > 0) {
+                $toastProgress.css({
+                    animation: 'ls-toast-countdown ' + ms + 'ms linear forwards'
+                });
+            }
+
+            window.requestAnimationFrame(function () {
+                $toast.addClass('is-visible');
+            });
+
+            startDismissTimer(ms);
+        }
+
+        $toast.on('mouseenter', function () {
+            if (activeDurationMs <= 0 || hideTimer === null) {
+                return;
+            }
+            var elapsed = Date.now() - timerStartedAt;
+            remainingMs = Math.max(400, remainingMs - elapsed);
+            window.clearTimeout(hideTimer);
+            hideTimer = null;
+            $toast.addClass('is-paused');
+        });
+
+        $toast.on('mouseleave', function () {
+            if (activeDurationMs <= 0 || !$toast.hasClass('is-paused')) {
+                return;
+            }
+            $toast.removeClass('is-paused');
+            startDismissTimer(remainingMs);
+        });
+
+        $root.on('click', '[data-role="ls-toast-close"]', function () {
+            dismissToast();
+        });
+
+        /* Restore post-scan toast smoothly after reload so the user can read the result calmly */
+        try {
+            var savedRaw = window.sessionStorage.getItem(STORAGE_KEY);
+            if (savedRaw) {
+                window.sessionStorage.removeItem(STORAGE_KEY);
+                var saved = JSON.parse(savedRaw);
+                if (saved && saved.title) {
+                    window.setTimeout(function () {
+                        showToast(saved.title, saved.detail || '', saved.tone || 'pass', 6500);
+                        $root.find('.ls-kpi-card').addClass('ls-kpi-refreshed');
+                        window.setTimeout(function () {
+                            $root.find('.ls-kpi-card').removeClass('ls-kpi-refreshed');
+                        }, 1200);
+                    }, 180);
+                }
+            }
+        } catch (err) {
+            /* Ignore sessionStorage restrictions in hardened browsers */
         }
 
         function copyTextToClipboard(text) {
@@ -51,12 +155,47 @@ define(['jquery'], function ($) {
             });
         }
 
+        function formatScanSummaryDetail(response) {
+            var parts = [];
+            var active = typeof response.active_exposures === 'number' ? response.active_exposures : null;
+            var mitigated = typeof response.mitigated_count === 'number' ? response.mitigated_count : null;
+            if (active !== null) {
+                parts.push(active + ' active exposure' + (active === 1 ? '' : 's'));
+            }
+            if (mitigated !== null && mitigated > 0) {
+                parts.push(mitigated + ' mitigated');
+            }
+            if (typeof response.posture_pass === 'number' && typeof response.posture_total === 'number') {
+                parts.push(response.posture_pass + '/' + response.posture_total + ' PCI-DSS passed');
+            }
+            if (response.signature_valid === true) {
+                parts.push('Ed25519 verified');
+            }
+            return parts.join(' · ');
+        }
+
+        function setScanButtonState($button, isBusy, labelText) {
+            var $label = $button.find('[data-role="ls-btn-label"]');
+            $button.prop('disabled', isBusy).toggleClass('is-loading', isBusy);
+            if ($label.length) {
+                $label.text(labelText);
+            } else {
+                $button.text(labelText);
+            }
+        }
+
         $root.on('click', '[data-role="ls-run-scan"]', function () {
             var $button = $(this);
-            var originalLabel = $button.text();
+            var $label = $button.find('[data-role="ls-btn-label"]');
+            var originalLabel = $label.length ? $label.text() : $button.text();
 
-            $button.prop('disabled', true).text('Scanning...');
-            showToast('Running passive read-only security scan...', 'info');
+            setScanButtonState($button, true, 'Scanning...');
+            showToast(
+                'Running passive security scan',
+                'Verifying Ed25519 feed signature, file fingerprints, and PCI-DSS 4.0 posture.',
+                'info',
+                0
+            );
 
             $.ajax({
                 url: config.scanUrl,
@@ -67,28 +206,34 @@ define(['jquery'], function ($) {
                 }
             }).done(function (response) {
                 if (response && response.success) {
-                    showToast(
-                        'Scan completed (' + (response.overall_status || 'DONE') + '). Refreshing snapshot...',
-                        'pass'
-                    );
-                    window.setTimeout(function () {
-                        window.location.reload();
-                    }, 500);
+                    var summaryDetail = formatScanSummaryDetail(response);
+                    var tone = (response.active_exposures > 0) ? 'warn' : 'pass';
+                    try {
+                        window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({
+                            title: 'Security scan completed',
+                            detail: summaryDetail || 'Snapshot updated with the latest passive assessment.',
+                            tone: tone
+                        }));
+                    } catch (err) {
+                        /* Fallback silently if storage unavailable */
+                    }
+
+                    window.location.reload();
                     return;
                 }
 
                 var errorMsg = (response && response.message)
                     ? response.message
-                    : 'Scan failed. Check var/log/locksonar.log.';
-                showToast(errorMsg, 'fail');
-                $button.prop('disabled', false).text(originalLabel);
+                    : 'Scan could not complete. Please retry or check the system security log.';
+                showToast('Scan failed', errorMsg, 'fail', 7000);
+                setScanButtonState($button, false, originalLabel);
             }).fail(function (jqXHR) {
-                var msg = 'Scan request failed (HTTP ' + (jqXHR.status || 'error') + ').';
+                var msg = 'The request could not be completed (HTTP ' + (jqXHR.status || 'network error') + ').';
                 if (jqXHR.responseJSON && jqXHR.responseJSON.message) {
                     msg = jqXHR.responseJSON.message;
                 }
-                showToast(msg, 'fail');
-                $button.prop('disabled', false).text(originalLabel);
+                showToast('Scan failed', msg, 'fail', 7000);
+                setScanButtonState($button, false, originalLabel);
             });
         });
 
@@ -102,14 +247,32 @@ define(['jquery'], function ($) {
                 dataType: 'text'
             }).done(function (content) {
                 copyTextToClipboard(content).then(function () {
-                    showToast(label + ' copied to clipboard.', 'pass');
+                    $button.addClass('is-copied').text('Copied');
+                    showToast(
+                        label + ' copied',
+                        'Ready to paste into Jira, GitLab, GitHub, or security tickets.',
+                        'pass',
+                        4500
+                    );
+                    window.setTimeout(function () {
+                        $button.removeClass('is-copied').prop('disabled', false).text(originalLabel);
+                    }, 1800);
                 }).catch(function () {
-                    showToast('Clipboard access was blocked by the browser. Open the export endpoint directly.', 'fail');
-                }).finally(function () {
+                    showToast(
+                        'Clipboard blocked',
+                        'Browser permissions blocked clipboard copy. Open the export endpoint directly.',
+                        'fail',
+                        6500
+                    );
                     $button.prop('disabled', false).text(originalLabel);
                 });
             }).fail(function () {
-                showToast('Unable to load ' + label + '. Run a scan first.', 'fail');
+                showToast(
+                    'Export unavailable',
+                    'Run a security scan first to generate a fresh snapshot.',
+                    'fail',
+                    6000
+                );
                 $button.prop('disabled', false).text(originalLabel);
             });
         }
@@ -140,12 +303,10 @@ define(['jquery'], function ($) {
             if (sortKey === 'priority') {
                 var rankA = parseInt($a.attr('data-priority-rank'), 10) || 9999;
                 var rankB = parseInt($b.attr('data-priority-rank'), 10) || 9999;
-                /* priority-rank 1 is highest risk, so desc = 1..N, asc = N..1 */
                 diff = sortDir === 'desc' ? (rankA - rankB) : (rankB - rankA);
             } else if (sortKey === 'seq') {
                 var seqA = parseInt($a.attr('data-seq-order'), 10) || 9999;
                 var seqB = parseInt($b.attr('data-seq-order'), 10) || 9999;
-                /* Always keep non-chain items (9999) after chain items regardless of asc/desc */
                 if (seqA === 9999 && seqB !== 9999) {
                     return 1;
                 }
@@ -166,7 +327,6 @@ define(['jquery'], function ($) {
                 if (isNaN(expB)) {
                     expB = -1;
                 }
-                /* Keep unexposed rows (-1) at bottom */
                 if (expA < 0 && expB >= 0) {
                     return 1;
                 }
@@ -180,7 +340,6 @@ define(['jquery'], function ($) {
                 return diff;
             }
 
-            /* Stable deterministic tiebreaker: default priority rank */
             var tieA = parseInt($a.attr('data-priority-rank'), 10) || 9999;
             var tieB = parseInt($b.attr('data-priority-rank'), 10) || 9999;
             return tieA - tieB;

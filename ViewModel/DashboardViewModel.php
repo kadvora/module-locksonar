@@ -227,6 +227,58 @@ class DashboardViewModel implements ArgumentInterface
         };
     }
 
+    public function formatDistributionLabel(string $distribution): string
+    {
+        return match (strtolower(trim($distribution))) {
+            'magento-open-source', 'open_source' => 'Magento Open Source',
+            'mage-os', 'mage_os' => 'Mage-OS',
+            'adobe-commerce', 'adobe_commerce', 'adobe-commerce-cloud', 'adobe_commerce_cloud' => 'Adobe Commerce',
+            default => 'Magento Platform',
+        };
+    }
+
+    public function formatDetectionSourceLabel(string $source): string
+    {
+        return match (strtolower(trim($source))) {
+            'code-fingerprint' => 'Code Fingerprint',
+            'patch-status' => 'Adobe patch-status',
+            'branch-rule' => 'Version & Branch Rule',
+            'third-party-composer-lock' => 'Composer Lockfile',
+            'third-party-module-metadata' => 'Module Registry',
+            default => 'Security Feed',
+        };
+    }
+
+    public function formatUtcDateTime(string $isoTimestamp): string
+    {
+        $trimmed = trim($isoTimestamp);
+        if ($trimmed === '') {
+            return 'n/a';
+        }
+
+        try {
+            $dt = new \DateTimeImmutable($trimmed);
+            return $dt->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i') . ' UTC';
+        } catch (\Throwable) {
+            return $trimmed;
+        }
+    }
+
+    public function formatUtcDate(string $isoTimestamp): string
+    {
+        $trimmed = trim($isoTimestamp);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        try {
+            $dt = new \DateTimeImmutable($trimmed);
+            return $dt->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d');
+        } catch (\Throwable) {
+            return $trimmed;
+        }
+    }
+
     public function getFrontendConfigJson(): string
     {
         $config = [

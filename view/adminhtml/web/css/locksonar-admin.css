@@ -91,32 +91,198 @@
     border: 1px solid rgba(148, 163, 184, 0.3);
 }
 
-/* Inline Toast Notification */
-.ls-toast-region {
-    margin-bottom: 16px;
-    padding: 12px 16px;
-    border-radius: 6px;
-    border: 1px solid var(--ls-border);
-    font-weight: 600;
-    font-size: 13px;
+/* Floating Toast Notification (zero layout shift, hover-pausable, persists across scan reload) */
+.ls-toast-viewport {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    z-index: 950;
+    pointer-events: none;
+    max-width: min(420px, calc(100vw - 32px));
 }
 
-.ls-toast-region.ls-toast-pass {
+.ls-toast {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 14px 16px 16px;
+    border-radius: 8px;
+    background: #0f172a;
+    color: #f8fafc;
+    border: 1px solid #1e293b;
+    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.24), 0 2px 6px rgba(15, 23, 42, 0.14);
+    pointer-events: auto;
+    overflow: hidden;
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+    transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ls-toast[hidden] {
+    display: none;
+}
+
+.ls-toast.is-visible {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+}
+
+.ls-toast-accent {
+    width: 4px;
+    align-self: stretch;
+    border-radius: 999px;
+    flex-shrink: 0;
+    background: #38bdf8;
+}
+
+.ls-toast.ls-toast-pass .ls-toast-accent,
+.ls-toast.ls-toast-pass .ls-toast-progress {
+    background: #10b981;
+}
+
+.ls-toast.ls-toast-warn .ls-toast-accent,
+.ls-toast.ls-toast-warn .ls-toast-progress {
+    background: #f59e0b;
+}
+
+.ls-toast.ls-toast-fail .ls-toast-accent,
+.ls-toast.ls-toast-fail .ls-toast-progress {
+    background: #ef4444;
+}
+
+.ls-toast.ls-toast-info .ls-toast-accent,
+.ls-toast.ls-toast-info .ls-toast-progress {
+    background: #38bdf8;
+}
+
+.ls-toast-content {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    flex: 1;
+}
+
+.ls-toast-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffffff;
+    line-height: 1.3;
+}
+
+.ls-toast-detail {
+    font-size: 12px;
+    color: #cbd5e1;
+    line-height: 1.4;
+}
+
+.locksonar-dashboard button.ls-toast-close {
+    appearance: none;
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    margin: -2px -2px 0 0;
+    min-height: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    box-shadow: none;
+    text-shadow: none;
+    color: #94a3b8;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.locksonar-dashboard button.ls-toast-close:hover {
+    background: rgba(148, 163, 184, 0.18);
+    color: #ffffff;
+}
+
+.ls-toast-progress {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    width: 100%;
+    transform-origin: left center;
+    opacity: 0.85;
+}
+
+.ls-toast.is-sticky .ls-toast-progress {
+    display: none;
+}
+
+.ls-toast.is-paused .ls-toast-progress {
+    animation-play-state: paused !important;
+}
+
+@keyframes ls-toast-countdown {
+    from {
+        transform: scaleX(1);
+    }
+    to {
+        transform: scaleX(0);
+    }
+}
+
+@keyframes ls-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes ls-card-refresh {
+    0% {
+        box-shadow: 0 0 0 0 rgba(2, 132, 199, 0.3);
+    }
+    50% {
+        box-shadow: 0 0 0 4px rgba(2, 132, 199, 0.16);
+    }
+    100% {
+        box-shadow: 0 0 0 0 rgba(2, 132, 199, 0);
+    }
+}
+
+.ls-kpi-card.ls-kpi-refreshed {
+    animation: ls-card-refresh 1s ease-out;
+}
+
+.ls-btn-spinner {
+    display: none;
+    width: 13px;
+    height: 13px;
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    border-top-color: #ffffff;
+    border-radius: 50%;
+    animation: ls-spin 0.7s linear infinite;
+    flex-shrink: 0;
+}
+
+.ls-btn.is-loading .ls-btn-spinner {
+    display: inline-block;
+}
+
+.locksonar-dashboard button.ls-btn.is-copied {
     background: var(--ls-pass-bg);
     border-color: var(--ls-pass-border);
     color: var(--ls-pass);
 }
 
-.ls-toast-region.ls-toast-fail {
-    background: var(--ls-fail-bg);
-    border-color: var(--ls-fail-border);
-    color: var(--ls-fail);
-}
-
-.ls-toast-region.ls-toast-info {
-    background: var(--ls-info-bg);
-    border-color: var(--ls-info-border);
-    color: var(--ls-info);
+@media (prefers-reduced-motion: reduce) {
+    .ls-toast,
+    .ls-btn-spinner,
+    .ls-kpi-card.ls-kpi-refreshed,
+    .ls-details summary::after {
+        animation: none !important;
+        transition: none !important;
+    }
 }
 
 /* Buttons */

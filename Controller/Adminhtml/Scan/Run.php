@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Kadvora\LockSonar\Controller\Adminhtml\Scan;
 
 use Kadvora\LockSonar\Api\Data\Finding;
+use Kadvora\LockSonar\Api\Data\PostureResult;
 use Kadvora\LockSonar\Api\ScanRunnerInterface;
 use Magento\Backend\App\Action;
 use Magento\Backend\App\Action\Context;
@@ -42,9 +43,20 @@ class Run extends Action implements HttpPostActionInterface
         try {
             $snapshot = $this->scanRunner->run(false);
             $activeExposures = 0;
+            $mitigatedCount = 0;
             foreach ($snapshot->getFindings() as $finding) {
                 if ($finding->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE) {
                     $activeExposures++;
+                } elseif ($finding->getStatus() === Finding::STATUS_MITIGATED_BY_DISABLED_MODULE) {
+                    $mitigatedCount++;
+                }
+            }
+
+            $posturePass = 0;
+            $postureTotal = count($snapshot->getPostureResults());
+            foreach ($snapshot->getPostureResults() as $postureResult) {
+                if ($postureResult->getStatus() === PostureResult::STATUS_PASS) {
+                    $posturePass++;
                 }
             }
 
@@ -53,10 +65,13 @@ class Run extends Action implements HttpPostActionInterface
                 'overall_status' => $snapshot->getOverallStatus(),
                 'scanned_at' => $snapshot->getScannedAt(),
                 'active_exposures' => $activeExposures,
+                'mitigated_count' => $mitigatedCount,
                 'findings_count' => count($snapshot->getFindings()),
-                'posture_count' => count($snapshot->getPostureResults()),
+                'posture_pass' => $posturePass,
+                'posture_total' => $postureTotal,
+                'signature_valid' => $snapshot->getFeed()->isSignatureValid(),
                 'errors' => $snapshot->getErrors(),
-                'message' => (string) __('Passive security scan completed successfully.'),
+                'message' => (string) __('Security scan completed.'),
             ]);
         } catch (\Throwable $exception) {
             $this->logger->error(
@@ -65,7 +80,7 @@ class Run extends Action implements HttpPostActionInterface
             $result->setHttpResponseCode(500);
             return $result->setData([
                 'success' => false,
-                'message' => (string) __('Scan failed. Check var/log/locksonar.log for details.'),
+                'message' => (string) __('Scan could not complete. Please retry or check the system security log.'),
             ]);
         }
     }
