@@ -113,10 +113,19 @@ final class ExecutiveReportGenerator
             . '<body>' . "\n"
             . '  <div class="report-shell">' . "\n"
             . '    <header class="report-header">' . "\n"
-            . '      <div>' . "\n"
-            . '        <div class="eyebrow">LOCKSONAR · PASSIVE SECURITY &amp; COMPLIANCE EVIDENCE</div>' . "\n"
-            . '        <h1>Executive Security &amp; PCI-DSS 4.0 Report</h1>' . "\n"
-            . '        <p class="subtitle">' . $this->e($label) . ' · ' . $this->e($platformSummary) . '</p>' . "\n"
+            . '      <div class="report-brand">' . "\n"
+            . '        <svg class="report-brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" fill="none" aria-hidden="true">' . "\n"
+            . '          <path d="M 12.5 30 V 20.5 A 8.5 8.5 0 0 1 29.5 20.5 V 30" stroke="#0F172A" stroke-width="4.8" stroke-linecap="round" />' . "\n"
+            . '          <path fill-rule="evenodd" d="M 12 29.5 H 30 A 7 7 0 0 1 37 36.5 V 49.5 A 7 7 0 0 1 30 56.5 H 12 A 7 7 0 0 1 5 49.5 V 36.5 A 7 7 0 0 1 12 29.5 Z M 23 47.0 A 5.8 5.8 0 1 0 19 47.0 V 48.6 A 2 2 0 0 0 23 48.6 Z" fill="#0F172A" />' . "\n"
+            . '          <circle cx="21" cy="41.5" r="3" fill="#0F766E" />' . "\n"
+            . '          <path d="M 38.2 18.7 A 28.5 28.5 0 0 1 49.5 41.0" stroke="#0F766E" stroke-width="4.4" stroke-linecap="round" />' . "\n"
+            . '          <path d="M 38.9 9.1 A 37 37 0 0 1 57.9 44.1" stroke="#0284C7" stroke-width="4.4" stroke-linecap="round" />' . "\n"
+            . '        </svg>' . "\n"
+            . '        <div>' . "\n"
+            . '          <div class="eyebrow">LOCKSONAR · PASSIVE SECURITY &amp; COMPLIANCE EVIDENCE</div>' . "\n"
+            . '          <h1>Executive Security &amp; PCI-DSS 4.0 Report</h1>' . "\n"
+            . '          <p class="subtitle">' . $this->e($label) . ' · ' . $this->e($platformSummary) . '</p>' . "\n"
+            . '        </div>' . "\n"
             . '      </div>' . "\n"
             . '      <div class="header-meta">' . "\n"
             . '        <div class="meta-row"><span>Assessment UTC</span><strong class="nowrap">' . $this->e($assessmentUtc) . '</strong></div>' . "\n"
@@ -434,6 +443,19 @@ body {
   padding-bottom: 18px;
   margin-bottom: 20px;
 }
+.report-brand {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+.report-brand-mark {
+  display: block;
+  width: 32px;
+  height: 32px;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
 .eyebrow {
   font-size: 10px;
   letter-spacing: 0.1em;
@@ -618,7 +640,7 @@ h2 {
   .table-wrap { overflow: visible; }
   .print-hint { display: none; }
   .data-table th { background: #1e293b !important; color: #ffffff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .badge, .status-banner, .status-pill, .kpi-card { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .badge, .status-banner, .status-pill, .kpi-card, .report-brand-mark { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 CSS;
     }

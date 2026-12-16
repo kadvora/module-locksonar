@@ -17,19 +17,34 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
      data-mage-init="<?= $escaper->escapeHtmlAttr($mageInit) ?>">
 
     <header class="ls-topbar">
-        <div class="ls-topbar-title">
-            <div class="ls-brand-row">
-                <span class="ls-eyebrow"><?= $escaper->escapeHtml(__('Passive Security Posture Overview')) ?></span>
-                <span class="ls-chip ls-chip-readonly">PASSIVE READ-ONLY</span>
-                <span class="ls-chip ls-chip-neutral"><?= $escaper->escapeHtml($storeLabel) ?></span>
+        <div class="ls-topbar-brand">
+            <svg class="ls-brand-mark"
+                 xmlns="http://www.w3.org/2000/svg"
+                 viewBox="0 0 64 64"
+                 width="36"
+                 height="36"
+                 fill="none"
+                 aria-hidden="true">
+                <path d="M 12.5 30 V 20.5 A 8.5 8.5 0 0 1 29.5 20.5 V 30" stroke="#F8FAFC" stroke-width="4.8" stroke-linecap="round" />
+                <path fill-rule="evenodd" d="M 12 29.5 H 30 A 7 7 0 0 1 37 36.5 V 49.5 A 7 7 0 0 1 30 56.5 H 12 A 7 7 0 0 1 5 49.5 V 36.5 A 7 7 0 0 1 12 29.5 Z M 23 47.0 A 5.8 5.8 0 1 0 19 47.0 V 48.6 A 2 2 0 0 0 23 48.6 Z" fill="#F8FAFC" />
+                <circle cx="21" cy="41.5" r="3" fill="#14B8A6" />
+                <path d="M 38.2 18.7 A 28.5 28.5 0 0 1 49.5 41.0" stroke="#14B8A6" stroke-width="4.4" stroke-linecap="round" />
+                <path d="M 38.9 9.1 A 37 37 0 0 1 57.9 44.1" stroke="#38BDF8" stroke-width="4.4" stroke-linecap="round" />
+            </svg>
+            <div class="ls-topbar-title">
+                <div class="ls-brand-row">
+                    <span class="ls-eyebrow"><?= $escaper->escapeHtml(__('Passive Security Posture Overview')) ?></span>
+                    <span class="ls-chip ls-chip-readonly">PASSIVE READ-ONLY</span>
+                    <span class="ls-chip ls-chip-neutral"><?= $escaper->escapeHtml($storeLabel) ?></span>
+                </div>
+                <p class="ls-topbar-sub" data-role="ls-last-snapshot">
+                    <?php if ($snapshot !== null): ?>
+                        <?= $escaper->escapeHtml(__('Last snapshot: %1', $viewModel->formatUtcDateTime($snapshot->getScannedAt()))) ?>
+                    <?php else: ?>
+                        <?= $escaper->escapeHtml(__('No scan snapshot recorded yet. Run a passive scan or wait for the scheduled cron job.')) ?>
+                    <?php endif; ?>
+                </p>
             </div>
-            <p class="ls-topbar-sub" data-role="ls-last-snapshot">
-                <?php if ($snapshot !== null): ?>
-                    <?= $escaper->escapeHtml(__('Last snapshot: %1', $viewModel->formatUtcDateTime($snapshot->getScannedAt()))) ?>
-                <?php else: ?>
-                    <?= $escaper->escapeHtml(__('No scan snapshot recorded yet. Run a passive scan or wait for the scheduled cron job.')) ?>
-                <?php endif; ?>
-            </p>
         </div>
         <div class="ls-topbar-actions">
             <?php if ($viewModel->canConfigure()): ?>

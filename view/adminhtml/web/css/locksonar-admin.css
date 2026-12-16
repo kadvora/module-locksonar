@@ -48,6 +48,24 @@
     border: 1px solid #1e293b;
 }
 
+.ls-topbar-brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+}
+
+.ls-brand-mark {
+    display: block;
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+}
+
+.ls-topbar-title {
+    min-width: 0;
+}
+
 .ls-brand-row {
     display: flex;
     flex-wrap: wrap;
