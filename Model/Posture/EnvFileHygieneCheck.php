@@ -46,6 +46,7 @@ class EnvFileHygieneCheck implements PostureCheckInterface
                     'permissions_octal' => null,
                     'world_readable' => null,
                     'world_writable' => null,
+                    'group_writable' => null,
                     'crypt_key_count' => $cryptKeyCount,
                 ]
             );
@@ -66,6 +67,7 @@ class EnvFileHygieneCheck implements PostureCheckInterface
                     'permissions_octal' => null,
                     'world_readable' => null,
                     'world_writable' => null,
+                    'group_writable' => null,
                     'crypt_key_count' => $cryptKeyCount,
                 ]
             );
@@ -74,6 +76,7 @@ class EnvFileHygieneCheck implements PostureCheckInterface
         $modeBits = $perms & 0777;
         $worldReadable = ($perms & 0004) !== 0;
         $worldWritable = ($perms & 0002) !== 0;
+        $groupWritable = ($perms & 0020) !== 0;
         $octal = sprintf('%04o', $modeBits);
 
         if ($worldReadable || $worldWritable) {
@@ -94,6 +97,7 @@ class EnvFileHygieneCheck implements PostureCheckInterface
                     'permissions_octal' => $octal,
                     'world_readable' => $worldReadable,
                     'world_writable' => $worldWritable,
+                    'group_writable' => $groupWritable,
                     'crypt_key_count' => $cryptKeyCount,
                 ]
             );
@@ -112,7 +116,30 @@ class EnvFileHygieneCheck implements PostureCheckInterface
                     'permissions_octal' => $octal,
                     'world_readable' => false,
                     'world_writable' => false,
+                    'group_writable' => $groupWritable,
                     'crypt_key_count' => 0,
+                ]
+            );
+        }
+
+        if ($groupWritable) {
+            return new PostureResult(
+                self::CHECK_ID,
+                'app/etc/env.php Permissions & Crypt Key Hygiene',
+                PostureResult::STATUS_WARN,
+                'PCI-DSS 4.0 Req 3.5.1 / 3.6.1',
+                sprintf(
+                    'app/etc/env.php is group-writable (POSIX mode %s), allowing non-owner group members to modify deployment configuration.',
+                    $octal
+                ),
+                'Restrict POSIX permissions on app/etc/env.php to 0640 or 0600 so group access is read-only or disabled.',
+                [
+                    'env_file_present' => true,
+                    'permissions_octal' => $octal,
+                    'world_readable' => false,
+                    'world_writable' => false,
+                    'group_writable' => true,
+                    'crypt_key_count' => $cryptKeyCount,
                 ]
             );
         }
@@ -134,6 +161,7 @@ class EnvFileHygieneCheck implements PostureCheckInterface
                 'permissions_octal' => $octal,
                 'world_readable' => false,
                 'world_writable' => false,
+                'group_writable' => false,
                 'crypt_key_count' => $cryptKeyCount,
             ]
         );

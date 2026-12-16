@@ -4,18 +4,31 @@ declare(strict_types=1);
 namespace Kadvora\LockSonar\Cron;
 
 use Kadvora\LockSonar\Api\ScanRunnerInterface;
+use Kadvora\LockSonar\Api\StateStorageInterface;
 use Kadvora\LockSonar\Model\Config\ConfigProvider;
 use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Psr\Log\LoggerInterface;
 
 class ScanJob
 {
+    public const CRON_GRACE_SECONDS = 60;
+
+    private const FREQUENCY_SECONDS_MAP = [
+        '1h' => 3600,
+        '6h' => 21600,
+        '12h' => 43200,
+        '24h' => 86400,
+    ];
+
+    private const DEFAULT_INTERVAL_SECONDS = 21600;
+
     private readonly SecretRedactor $secretRedactor;
 
     public function __construct(
         private readonly ConfigProvider $configProvider,
         private readonly ScanRunnerInterface $scanRunner,
         private readonly LoggerInterface $logger,
+        private readonly StateStorageInterface $stateStorage,
         ?SecretRedactor $secretRedactor = null
     ) {
         $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
@@ -29,6 +42,11 @@ class ScanJob
         }
 
         try {
+            $nowUtc = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+            if (!$this->isDue($nowUtc)) {
+                return;
+            }
+
             $snapshot = $this->scanRunner->run(false);
             $this->logger->info(
                 sprintf(
@@ -43,5 +61,57 @@ class ScanJob
                 . $this->secretRedactor->redact($exception->getMessage())
             );
         }
+    }
+
+    /**
+     * Evaluate whether a scheduled scan is due according to locksonar/general/cron_frequency
+     * with a 60-second grace buffer to prevent hourly cron tick drift from skipping a cycle.
+     */
+    public function isDue(?\DateTimeImmutable $now = null): bool
+    {
+        $lastSnapshot = $this->stateStorage->getLastSnapshot();
+        if ($lastSnapshot === null) {
+            return true;
+        }
+
+        $rawScannedAt = trim($lastSnapshot->getScannedAt());
+        if ($rawScannedAt === '') {
+            return true;
+        }
+
+        try {
+            $lastScannedAt = (new \DateTimeImmutable($rawScannedAt))->setTimezone(new \DateTimeZone('UTC'));
+        } catch (\Throwable) {
+            return true;
+        }
+
+        $nowUtc = ($now ?? new \DateTimeImmutable('now', new \DateTimeZone('UTC')))
+            ->setTimezone(new \DateTimeZone('UTC'));
+
+        $frequency = $this->configProvider->getCronFrequency();
+        $intervalSeconds = $this->resolveIntervalSeconds($frequency);
+        $thresholdSeconds = max(0, $intervalSeconds - self::CRON_GRACE_SECONDS);
+        $elapsedSeconds = $nowUtc->getTimestamp() - $lastScannedAt->getTimestamp();
+
+        if ($elapsedSeconds < $thresholdSeconds) {
+            $this->logger->debug(
+                sprintf(
+                    '[LockSonar] Scheduled scan skipped by cron_frequency=%s: elapsed=%ds threshold=%ds last_scanned_at=%s',
+                    $frequency,
+                    $elapsedSeconds,
+                    $thresholdSeconds,
+                    $lastScannedAt->format(\DateTimeInterface::ATOM)
+                )
+            );
+            return false;
+        }
+
+        return true;
+    }
+
+    public function resolveIntervalSeconds(string $frequency): int
+    {
+        $normalized = strtolower(trim($frequency));
+        return self::FREQUENCY_SECONDS_MAP[$normalized] ?? self::DEFAULT_INTERVAL_SECONDS;
     }
 }

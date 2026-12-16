@@ -131,16 +131,35 @@ final class PostureChecksTest extends TestCase
 
         self::assertSame(PostureResult::STATUS_PASS, $passResult->getStatus());
         self::assertSame(2, $passResult->getMetadata()['crypt_key_count']);
+        self::assertFalse($passResult->getMetadata()['group_writable']);
         $serializedPass = (string) json_encode($passResult->toArray());
         self::assertStringNotContainsString(self::SECRET_CRYPT_KEY, $serializedPass);
         self::assertStringNotContainsString('SECOND_ROTATED_KEY_NEVER_LEAK', $serializedPass);
+
+        // Group-writable only (0660) MUST return WARN with group_writable=true
+        chmod($envFile, 0660);
+        $warnResult = $check->execute();
+        self::assertSame(PostureResult::STATUS_WARN, $warnResult->getStatus());
+        self::assertTrue($warnResult->getMetadata()['group_writable']);
+        self::assertFalse($warnResult->getMetadata()['world_readable']);
+        self::assertFalse($warnResult->getMetadata()['world_writable']);
+        self::assertStringNotContainsString(self::SECRET_CRYPT_KEY, (string) json_encode($warnResult->toArray()));
 
         // World-readable file MUST fail
         chmod($envFile, 0644);
         $failResult = $check->execute();
         self::assertSame(PostureResult::STATUS_FAIL, $failResult->getStatus());
         self::assertTrue($failResult->getMetadata()['world_readable']);
+        self::assertFalse($failResult->getMetadata()['group_writable']);
         self::assertStringNotContainsString(self::SECRET_CRYPT_KEY, (string) json_encode($failResult->toArray()));
+
+        // World-writable + group-writable (0666) MUST remain FAIL with group_writable=true in evidence
+        chmod($envFile, 0666);
+        $worldAndGroupFail = $check->execute();
+        self::assertSame(PostureResult::STATUS_FAIL, $worldAndGroupFail->getStatus());
+        self::assertTrue($worldAndGroupFail->getMetadata()['world_readable']);
+        self::assertTrue($worldAndGroupFail->getMetadata()['world_writable']);
+        self::assertTrue($worldAndGroupFail->getMetadata()['group_writable']);
     }
 
     public function testAnonymousRestApiCheck(): void

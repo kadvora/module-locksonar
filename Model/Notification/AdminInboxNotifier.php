@@ -5,15 +5,20 @@ namespace Kadvora\LockSonar\Model\Notification;
 
 use Kadvora\LockSonar\Api\Data\Finding;
 use Kadvora\LockSonar\Api\Data\ScanSnapshot;
+use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Magento\AdminNotification\Model\InboxFactory;
 use Psr\Log\LoggerInterface;
 
 class AdminInboxNotifier
 {
+    private readonly SecretRedactor $secretRedactor;
+
     public function __construct(
         private readonly InboxFactory $inboxFactory,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        ?SecretRedactor $secretRedactor = null
     ) {
+        $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
     }
 
     /**
@@ -79,7 +84,10 @@ class AdminInboxNotifier
             $inbox->addCritical($title, $description, $dashboardUrl, true);
         } catch (\Throwable $exception) {
             $this->logger->error(
-                sprintf('[LockSonar] Failed to record Admin Inbox notification: %s', $exception->getMessage())
+                sprintf(
+                    '[LockSonar] Failed to record Admin Inbox notification: %s',
+                    $this->secretRedactor->redact($exception->getMessage())
+                )
             );
             return 0;
         }

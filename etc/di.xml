@@ -46,6 +46,8 @@
     <type name="Kadvora\LockSonar\Model\Detector\ScanOrchestrator">
         <arguments>
             <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
+            <argument name="notificationDispatcher" xsi:type="object">Kadvora\LockSonar\Api\NotificationDispatcherInterface</argument>
+            <argument name="adminInboxNotifier" xsi:type="object">Kadvora\LockSonar\Model\Notification\AdminInboxNotifier</argument>
         </arguments>
     </type>
 

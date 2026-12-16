@@ -267,9 +267,9 @@ final class ChannelsTest extends TestCase
                 'locksonar@example.com',
                 'LockSonar Security',
                 ['ops@example.com'],
-                self::isString(),
-                self::isString(),
-                self::isString()
+                self::callback('is_string'),
+                self::callback('is_string'),
+                self::callback('is_string')
             );
 
         $channel = new EmailChannel(
