@@ -4,15 +4,13 @@
 
 # LockSonar (`kadvora/module-locksonar`)
 
-**Know if your Magento store is exposed — before attackers do.**
+**Review Magento patch evidence, catalog matches and configuration checks.**
 
-Passive, strictly read-only security monitoring, patch verification, and PCI-DSS 4.0 posture checks for **Magento Open Source**, **Mage-OS**, and **Adobe Commerce**.
+Passive monitoring for Magento Open Source. Adobe Commerce and Mage-OS integration remains unverified.
 
 [![Live Interactive Demo](https://img.shields.io/badge/Live%20Demo-Interactive%20Sandbox-0284C7?logo=githubpages&logoColor=white)](https://kadvora.github.io/locksonar/)
 [![Packagist Version](https://img.shields.io/packagist/v/kadvora/module-locksonar?label=Packagist&color=0F766E)](https://packagist.org/packages/kadvora/module-locksonar)
 [![CI](https://github.com/kadvora/locksonar/actions/workflows/ci-tests.yml/badge.svg)](https://github.com/kadvora/locksonar/actions/workflows/ci-tests.yml)
-[![PHP 8.1–8.5](https://img.shields.io/badge/PHP-8.1%E2%80%938.5-777BB4?logo=php&logoColor=white)](composer.json)
-[![Magento 2.4.6–2.4.9+](https://img.shields.io/badge/Magento%20%2F%20Mage--OS-2.4.6%E2%80%932.4.9%2B-EE672F)](composer.json)
 [![Strictly Read-Only](https://img.shields.io/badge/Mode-Strictly%20Read--Only-0F766E)](#safety-guarantees)
 [![License: MIT](https://img.shields.io/badge/License-MIT-1E293B)](LICENSE)
 
@@ -28,21 +26,27 @@ Passive, strictly read-only security monitoring, patch verification, and PCI-DSS
 
 ## Why LockSonar?
 
-Magento security updates and isolated hotfixes are easy to miss across agencies and growing stores. **LockSonar** watches your store silently in the background, verifies which real vulnerabilities actually affect it, and alerts your team where they already work — **without ever touching your storefront or modifying a single file.**
+LockSonar compares local package metadata and patch evidence with a signed catalog. The dashboard identifies gaps in coverage and keeps the previous assessment visible when a refresh fails.
+
+**Verified reference environment** — Magento Open Source 2.4.9 with PHP 8.4.28. Read the [compatibility matrix, coverage limits and data guide](COMPATIBILITY.md) before enabling alerts.
+
+[Operator guide](OPERATIONS.md) · [Release notes](CHANGELOG.md)
 
 ## What It Does
 
 | Area | What you get |
 | --- | --- |
-| **Tamper-Proof Threat Feed** | Daily vulnerability intelligence (Adobe advisories, CISA KEV, OSV, Packagist) verified with an Ed25519 digital signature before your store trusts it. |
-| **Real Patch Detection** | Checks whether core patches and hotfixes are truly applied—not just what version number is installed—and avoids false alarms on disabled modules. |
-| **Third-Party Extensions** | Scans installed Composer packages against live security databases and flags the exact safe version for your branch. |
+| **Signed catalog** | Verifies the downloaded edition before use. The producer combines curated entries with CISA KEV, OSV and Packagist data. |
+| **Patch evidence** | Distinguishes declared patches, applied records and file evidence. Detecting a tool alone cannot confirm patch status. |
+| **Third-party extensions** | Compares installed versions with entries in a finite watchlist and curated catalog. Private or unlisted packages can lack coverage. |
 | **PCI-DSS 4.0 Health Checks** | Audits 6 critical store settings: production mode, Admin 2FA, Checkout CSP, `env.php` file permissions, anonymous API access, and admin account changes. |
-| **Instant Alerts & Reports** | Sends clean, deduplicated alerts via Email, Telegram, signed Webhooks, Cloud Relay, or Admin Inbox—plus 1-click briefs for Jira and printable PDF reports. |
+| **Optional alerts and reports** | Email, Telegram, webhook and Cloud Relay support per-channel receipts. Technical briefs and printable executive reports are available in Admin. |
+
+**Catalog snapshot** — Signed edition `2026121608` (16 December 2026) contains 191 third-party records for 23 package names. The watchlist has 30 names. None of the 25 core rules in that edition includes a direct file fingerprint. The dashboard reports production inventory availability, matching rules and conclusive file checks separately for the loaded edition.
 
 ## Safety Guarantees
 
-- **100% Read-Only:** Never edits your code, store config, or database schema.
+- **Read-only assessment** — Scan state is stored in Magento flags and operational events in the LockSonar log. The module leaves code, store configuration, schema and Admin Inbox unchanged.
 - **Zero Storefront Impact:** Runs exclusively in Magento Admin and CLI—never loads on customer pages, checkout, or public APIs.
 - **Safe by Default:** All scheduled scans and alert channels start disabled until you explicitly opt in under `Stores > Configuration > Security > LockSonar`.
 - **Zero Secret Exposure:** Never reads or logs `app/etc/env.php` values; all credentials are stored encrypted by Magento.

@@ -13,9 +13,4 @@
         </arguments>
     </type>
 
-    <type name="Kadvora\LockSonar\Model\Notification\AdminInboxNotifier">
-        <arguments>
-            <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
-        </arguments>
-    </type>
 </config>

@@ -23,6 +23,197 @@ final class ReportGeneratorsTest extends TestCase
         'setup:upgrade',
     ];
 
+    public function testReportLimitsAndDatesSurviveFeedFailure(): void
+    {
+        $previous = $this->createRichSnapshot();
+        foreach ([null, $previous] as $saved) {
+            $failed = ScanSnapshot::failedAttempt(
+                '2026-12-19T10:00:00Z',
+                'Unavailable',
+                $previous->getEnvironment(),
+                FeedMetadata::fromArray([]),
+                $saved
+            );
+            $html = (new ExecutiveReportGenerator())->generateHtml($failed);
+            self::assertStringContainsString(
+                'Latest attempt failed at <time class="nowrap">2026-12-19T10:00:00Z</time>',
+                $html
+            );
+            $markdown = (new TechnicalBriefGenerator())->generateMarkdown($failed);
+            foreach ([$html, $markdown] as $output) {
+                self::assertStringContainsString('PCI-DSS certification', $output);
+                self::assertStringContainsString('2026-12-19', $output);
+                self::assertStringContainsString($saved ? 'Previous assessment' : 'No assessment', $output);
+                self::assertStringContainsString('Comparison unavailable', $output);
+                self::assertStringContainsString('latest refresh failed', $output);
+                self::assertStringNotContainsString('0 newly listed', $output);
+            }
+            $json = json_decode((new TechnicalBriefGenerator())->generateJson($failed), true, 512, JSON_THROW_ON_ERROR);
+            self::assertTrue(array_is_list($json['assessment_limits']));
+            $notice = $saved ? 'Counts and signature refer to the previous assessment.' : 'No assessment available.';
+            foreach ([$html, $markdown, implode(' ', $json['assessment_limits'])] as $output) {
+                self::assertStringContainsString($notice, $output);
+            }
+            self::assertStringContainsString('Refresh failed', $html);
+            self::assertStringNotContainsString('>Valid</strong>', $html);
+            self::assertSame($saved !== null, str_contains($html, 'Previous signature'));
+            self::assertArrayHasKey('comparison', $json);
+            self::assertNull($json['comparison']);
+            if ($saved === null) {
+                self::assertStringNotContainsString('Scanned At', $markdown);
+                self::assertStringNotContainsString('Assessment UTC', $html);
+                self::assertStringNotContainsString('tone-pass">0', $html);
+                self::assertStringNotContainsString('0 critical', $html);
+                self::assertStringNotContainsString('Active Exposures: **0**', $markdown);
+            }
+        }
+    }
+
+    public function testRetainedPartialAssessmentStillRequiresEvidence(): void
+    {
+        $data = $this->createRichSnapshot()->toArray();
+        $data['coverage'] = ['status' => 'partial', 'issues' => ['Inventory unavailable.']];
+        $previous = ScanSnapshot::fromArray($data);
+        $failed = ScanSnapshot::failedAttempt(
+            '2026-12-19T10:00:00Z', 'Unavailable', $previous->getEnvironment(), FeedMetadata::fromArray([]), $previous
+        );
+        $brief = new TechnicalBriefGenerator();
+        $json = json_decode($brief->generateJson($failed), true, flags: JSON_THROW_ON_ERROR);
+        self::assertTrue(array_is_list($json['assessment_limits']));
+        foreach ([
+            (new ExecutiveReportGenerator())->generateHtml($failed),
+            $brief->generateMarkdown($failed),
+            implode(' ', $json['assessment_limits']),
+        ] as $output) {
+            self::assertStringContainsString('Counts and signature refer to the previous assessment.', $output);
+            self::assertStringContainsString('Keep unchecked findings open', $output);
+        }
+    }
+
+    public function testFollowUpShowsCountsAndEvidenceFromComparableAssessments(): void
+    {
+        $assessment = $this->createRichSnapshot();
+        $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+        $previousAt = $now->modify('-1 day')->format(DATE_ATOM);
+        $comparison = [
+            'previous_at' => $previousAt,
+            'rows' => [
+                [
+                    'id' => 'apsb25-50',
+                    'domain' => 'core',
+                    'change' => 'new',
+                    'previous_status' => null,
+                    'status' => Finding::STATUS_ACTIVE_EXPOSURE,
+                    'previous_source' => null,
+                    'source' => 'branch-rule',
+                ],
+                [
+                    'id' => 'apsb24-40',
+                    'domain' => 'core',
+                    'change' => 'present',
+                    'previous_status' => Finding::STATUS_PATCHED,
+                    'status' => Finding::STATUS_ACTIVE_EXPOSURE,
+                    'previous_source' => 'patch-applied',
+                    'source' => 'code-fingerprint',
+                ],
+                [
+                    'id' => 'tp-removed',
+                    'domain' => 'third_party',
+                    'change' => 'verified_absent',
+                    'previous_status' => Finding::STATUS_ACTIVE_EXPOSURE,
+                    'status' => null,
+                    'previous_source' => 'composer-lock',
+                    'source' => 'version-outside-range',
+                ],
+                [
+                    'id' => 'tp-unchecked',
+                    'domain' => 'third_party',
+                    'change' => 'not_checked',
+                    'previous_status' => Finding::STATUS_ACTIVE_EXPOSURE,
+                    'status' => null,
+                    'previous_source' => 'composer-lock',
+                    'source' => null,
+                ],
+            ],
+        ];
+        $snapshot = new ScanSnapshot(
+            $now->format(DATE_ATOM),
+            $assessment->getOverallStatus(),
+            $assessment->getEnvironment(),
+            new FeedMetadata(
+                '1.0.0',
+                'locksonar-community-v1',
+                $now->format(DATE_ATOM),
+                2026050101,
+                true,
+                false,
+                $now->format(DATE_ATOM)
+            ),
+            array_slice($assessment->getFindings(), 0, 2),
+            $assessment->getPostureResults(),
+            coverageIssues: ['Extension catalog incomplete.'],
+            comparison: $comparison
+        );
+
+        $html = (new ExecutiveReportGenerator())->generateHtml($snapshot);
+        self::assertStringContainsString('1 newly listed · 1 still listed · 1 verified absent · 1 not checked', $html);
+        self::assertStringContainsString($now->modify('-1 day')->format('Y-m-d H:i') . ' UTC', $html);
+        self::assertStringNotContainsString('tp-removed', $html);
+
+        $brief = new TechnicalBriefGenerator();
+        $markdown = $brief->generateMarkdown($snapshot);
+        self::assertStringContainsString($previousAt, $markdown);
+        self::assertStringContainsString('| apsb24-40 | core | Still listed | PATCHED | ACTIVE_EXPOSURE | patch-applied | code-fingerprint |', $markdown);
+        self::assertStringContainsString('| tp-removed | third_party | Verified absent | ACTIVE_EXPOSURE | — | composer-lock | version-outside-range |', $markdown);
+        self::assertStringContainsString('| tp-unchecked | third_party | Not checked | ACTIVE_EXPOSURE | — | composer-lock | — |', $markdown);
+        $json = json_decode($brief->generateJson($snapshot), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame($comparison, $json['comparison']);
+        self::assertSame('Immediate', $json['follow_up_tasks'][0]['priority']);
+        foreach ([$html, $markdown, implode(' ', $json['assessment_limits'])] as $output) {
+            self::assertStringContainsString('Keep unchecked findings open', $output);
+        }
+
+        foreach ([$html, $markdown] as $output) {
+            self::assertStringContainsString('since the previous assessment', $output);
+            self::assertStringContainsString('Partial coverage', $output);
+            self::assertStringContainsString('Immediate', $output);
+            self::assertStringContainsString('Planned', $output);
+            self::assertStringContainsString('Validation', $output);
+            self::assertDoesNotMatchRegularExpression('/\bresolved\b/i', $output);
+            $this->assertNoForbiddenCommands($output);
+        }
+    }
+
+    public function testReportsShowPublicAndLocalDatesWithUnknownValuesAndGaps(): void
+    {
+        $snapshot = $this->createRichSnapshot();
+        $html = (new ExecutiveReportGenerator())->generateHtml($snapshot);
+        self::assertStringContainsString('Public advisory date: <time class="nowrap">2026-03-10</time>', $html);
+        self::assertStringContainsString('First observed locally: <time class="nowrap">2026-04-17</time>', $html);
+        self::assertStringContainsString('Public advisory date: Unknown', $html);
+        self::assertStringContainsString('First observed locally: Unknown', $html);
+        self::assertStringContainsString('Local duration: 14 day(s)', $html);
+        self::assertStringContainsString('Local duration: Unknown (observation gap)', $html);
+
+        $brief = new TechnicalBriefGenerator();
+        $markdown = $brief->generateMarkdown($snapshot);
+        self::assertStringContainsString('**Public advisory date:** 2026-03-10', $markdown);
+        self::assertStringContainsString('**First observed locally:** 2026-04-17T00:00:00Z', $markdown);
+        self::assertStringContainsString('**Public advisory date:** Unknown', $markdown);
+        self::assertStringContainsString('**First observed locally:** Unknown', $markdown);
+        self::assertStringContainsString('**Local duration:** 14 day(s)', $markdown);
+        self::assertStringContainsString('**Local duration:** Unknown (observation gap)', $markdown);
+        self::assertStringContainsString('Comparison unavailable', $html);
+        self::assertStringContainsString('Comparison unavailable', $markdown);
+        self::assertStringNotContainsString('0 newly listed', $html);
+        $json = json_decode($brief->generateJson($snapshot), true, 512, JSON_THROW_ON_ERROR);
+        self::assertNull($json['comparison']);
+        self::assertSame('2026-03-10', $json['findings'][2]['published_at']);
+        self::assertSame('2026-04-28T00:00:00Z', $json['findings'][1]['exposure_window']['first_observed_at']);
+        self::assertNull($json['findings'][1]['exposure_window']['exposure_days']);
+        self::assertTrue($json['findings'][1]['exposure_window']['observation_gap']);
+    }
+
     public function testTechnicalBriefMarkdownContainsExpectedSectionsAndZeroForbiddenCommands(): void
     {
         $snapshot = $this->createRichSnapshot();
@@ -250,8 +441,7 @@ final class ReportGeneratorsTest extends TestCase
             [],
             ['https://helpx.adobe.com/security/products/magento/apsb25-50.html'],
             'branch-rule',
-            '2026-04-28T00:00:00Z',
-            3
+            '2026-04-28T00:00:00Z'
         );
 
         $findingFirst = new Finding(

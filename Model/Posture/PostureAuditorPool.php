@@ -8,6 +8,15 @@ use Kadvora\LockSonar\Api\PostureCheckInterface;
 
 class PostureAuditorPool
 {
+    private const BASELINE = [
+        DeployModeCheck::CHECK_ID,
+        AdminAccessHardeningCheck::CHECK_ID,
+        CheckoutStrictCspCheck::CHECK_ID,
+        EnvFileHygieneCheck::CHECK_ID,
+        AnonymousRestApiCheck::CHECK_ID,
+        PrivilegedAccountsMetadataCheck::CHECK_ID,
+    ];
+
     /**
      * @var list<PostureCheckInterface>
      */
@@ -34,9 +43,42 @@ class PostureAuditorPool
     {
         $results = [];
         foreach ($this->checks as $check) {
-            $results[] = $check->execute();
+            try {
+                $results[] = $check->execute();
+            } catch (\Kadvora\LockSonar\Model\Feed\StateStorageException $failure) {
+                throw $failure;
+            } catch (\Throwable) {
+                // A failed measurement must not discard the other checks or expose exception text.
+                $id = $check->getCheckId();
+                $results[] = new PostureResult(
+                    $id,
+                    $id,
+                    PostureResult::STATUS_WARN,
+                    '',
+                    'This control could not be measured.',
+                    'Check the availability of the required data and run the assessment again.',
+                    ['measured' => false]
+                );
+            }
         }
 
         return $results;
+    }
+
+    /**
+     * @param list<PostureResult> $results
+     * @return list<string>
+     */
+    public static function unmeasuredChecks(array $results): array
+    {
+        $seen = [];
+        $unmeasured = [];
+        foreach ($results as $result) {
+            $seen[] = $result->getCheckId();
+            if (($result->getMetadata()['measured'] ?? true) === false) {
+                $unmeasured[] = $result->getCheckId();
+            }
+        }
+        return array_values(array_merge(array_diff(self::BASELINE, $seen), $unmeasured));
     }
 }

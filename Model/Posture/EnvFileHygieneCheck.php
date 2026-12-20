@@ -43,6 +43,7 @@ class EnvFileHygieneCheck implements PostureCheckInterface
                 'Ensure deployment configuration permissions are restricted to the application owner and group (0640 or 0600).',
                 [
                     'env_file_present' => false,
+                    'measured' => false,
                     'permissions_octal' => null,
                     'world_readable' => null,
                     'world_writable' => null,
@@ -64,6 +65,7 @@ class EnvFileHygieneCheck implements PostureCheckInterface
                 'Verify filesystem permissions on app/etc/env.php are restricted to 0640 or 0600.',
                 [
                     'env_file_present' => true,
+                    'measured' => false,
                     'permissions_octal' => null,
                     'world_readable' => null,
                     'world_writable' => null,

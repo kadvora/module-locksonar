@@ -7,6 +7,7 @@ use Kadvora\LockSonar\Api\Data\Finding;
 use Kadvora\LockSonar\Api\Data\PostureResult;
 use Kadvora\LockSonar\Api\Data\ScanSnapshot;
 use Kadvora\LockSonar\Api\StateStorageInterface;
+use Kadvora\LockSonar\Model\Config\ConfigProvider;
 use Magento\Backend\Model\UrlInterface;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\AuthorizationInterface;
@@ -16,6 +17,7 @@ class DashboardViewModel implements ArgumentInterface
 {
     private const XML_PATH_STORE_LABEL = 'locksonar/general/store_label';
 
+    private bool $snapshotError = false;
     private bool $snapshotLoaded = false;
     private ?ScanSnapshot $cachedSnapshot = null;
 
@@ -30,17 +32,50 @@ class DashboardViewModel implements ArgumentInterface
     public function getSnapshot(): ?ScanSnapshot
     {
         if (!$this->snapshotLoaded) {
-            $this->cachedSnapshot = $this->stateStorage->getLastSnapshot();
+            try {
+                $this->cachedSnapshot = $this->stateStorage->getLastSnapshot();
+            } catch (\Kadvora\LockSonar\Model\Feed\StateStorageException) {
+                $this->snapshotError = true;
+            }
             $this->snapshotLoaded = true;
         }
 
         return $this->cachedSnapshot;
     }
 
+    public function hasSnapshotError(): bool
+    {
+        $this->getSnapshot();
+        return $this->snapshotError;
+    }
+
     public function getStoreLabel(): string
     {
         $value = $this->scopeConfig->getValue(self::XML_PATH_STORE_LABEL);
         return is_string($value) && trim($value) !== '' ? trim($value) : 'Magento Store';
+    }
+
+    public function isScheduleEnabled(): bool
+    {
+        return $this->scopeConfig->isSetFlag(ConfigProvider::XML_PATH_ENABLED);
+    }
+
+    public function getSnapshotLabel(?ScanSnapshot $snapshot): string
+    {
+        if ($snapshot === null) {
+            return $this->hasSnapshotError()
+                ? (string) __('Saved assessment unavailable.')
+                : (string) __('No scans recorded yet.');
+        }
+        $assessment = $this->formatUtcDateTime($snapshot->getScannedAt());
+        $failed = $snapshot->getFailedAttemptAt();
+        if ($failed === null) {
+            return (string) __('Last assessment %1', $assessment);
+        }
+        $attempt = $this->formatUtcDateTime($failed);
+        return $snapshot->hasAssessment()
+            ? (string) __('Failed attempt %1 · Previous assessment %2', $attempt, $assessment)
+            : (string) __('Failed attempt %1 · No assessment available', $attempt);
     }
 
     public function canRunScan(): bool
@@ -301,6 +336,9 @@ class DashboardViewModel implements ArgumentInterface
     {
         return match (strtolower(trim($source))) {
             'code-fingerprint' => 'Code Fingerprint',
+            'patch-conflict' => 'Conflicting patch records',
+            'patch-declared' => 'Patch declared, application unconfirmed',
+            'patch-missing' => 'Patch reported missing or reverted',
             'patch-status' => 'Adobe patch-status',
             'branch-rule' => 'Version & Branch Rule',
             'third-party-composer-lock' => 'Composer Lockfile',

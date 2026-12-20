@@ -37,6 +37,12 @@
         </arguments>
     </type>
 
+    <type name="Kadvora\LockSonar\Model\Feed\StateStorage">
+        <arguments>
+            <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
+        </arguments>
+    </type>
+
     <type name="Kadvora\LockSonar\Model\Feed\FeedClient">
         <arguments>
             <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
@@ -47,7 +53,6 @@
         <arguments>
             <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
             <argument name="notificationDispatcher" xsi:type="object">Kadvora\LockSonar\Api\NotificationDispatcherInterface</argument>
-            <argument name="adminInboxNotifier" xsi:type="object">Kadvora\LockSonar\Model\Notification\AdminInboxNotifier</argument>
         </arguments>
     </type>
 
@@ -75,11 +80,6 @@
         </arguments>
     </type>
 
-    <type name="Kadvora\LockSonar\Model\Notification\AdminInboxNotifier">
-        <arguments>
-            <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
-        </arguments>
-    </type>
 
     <type name="Kadvora\LockSonar\Model\Notifier\Channel\EmailChannel">
         <arguments>
@@ -134,6 +134,7 @@
         <arguments>
             <argument name="commands" xsi:type="array">
                 <item name="locksonar_scan" xsi:type="object">Kadvora\LockSonar\Console\Command\ScanCommand</item>
+                <item name="locksonar_history_clear" xsi:type="object">Kadvora\LockSonar\Console\Command\ClearHistoryCommand</item>
                 <item name="locksonar_status" xsi:type="object">Kadvora\LockSonar\Console\Command\StatusCommand</item>
             </argument>
         </arguments>

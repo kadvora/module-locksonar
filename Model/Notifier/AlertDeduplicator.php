@@ -16,6 +16,12 @@ class AlertDeduplicator
     public const EVENT_NONE = 'none';
 
     public const WEEKLY_INTERVAL_SECONDS = 604800; // 7 days
+    private const RETRY_DELAYS_SECONDS = [3600, 86400];
+    private const EVENT_PRIORITY = [
+        self::EVENT_SECURITY_ALERT,
+        self::EVENT_WEEKLY_REMINDER,
+        self::EVENT_CRON_HEARTBEAT,
+    ];
 
     private const SEVERITY_WEIGHT = [
         Finding::SEVERITY_CRITICAL => 5,
@@ -42,10 +48,24 @@ class AlertDeduplicator
             ? strtoupper(trim($minSeverity))
             : $this->configProvider->getMinSeverity();
 
+        return $this->stateHash($snapshot, $threshold, false);
+    }
+
+    private function stateHash(ScanSnapshot $snapshot, string $threshold, bool $legacy): string
+    {
+        return hash('sha256', json_encode(
+            $this->alertComponents($snapshot, $threshold, $legacy),
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+        ));
+    }
+
+    /** @return array{findings:list<array<string,mixed>>,posture:list<array<string,mixed>>} */
+    private function alertComponents(ScanSnapshot $snapshot, string $threshold, bool $legacy): array
+    {
         $normalizedFindings = [];
         foreach ($this->filterActionableFindings($snapshot, $threshold) as $finding) {
             $normalizedFindings[] = [
-                'id' => $finding->getId(),
+                'id' => $legacy ? $finding->getId() : $finding->getObservationKey(),
                 'severity' => strtoupper($finding->getSeverity()),
                 'actively_exploited' => $finding->isActivelyExploited(),
                 'remediation_status' => $finding->getRemediationStatus(),
@@ -77,15 +97,39 @@ class AlertDeduplicator
             static fn (array $a, array $b): int => strcmp((string) $a['check_id'], (string) $b['check_id'])
         );
 
-        $encoded = json_encode(
-            [
-                'findings' => $normalizedFindings,
-                'posture' => $normalizedPosture,
-            ],
-            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
-        );
+        return ['findings' => $normalizedFindings, 'posture' => $normalizedPosture];
+    }
 
-        return hash('sha256', $encoded);
+    /** @return list<string> */
+    private function componentHashes(ScanSnapshot $snapshot, bool $legacy = false): array
+    {
+        $entries = $this->alertComponents($snapshot, $this->configProvider->getMinSeverity(), $legacy);
+        return array_map(
+            static fn (array $entry): string => hash('sha256', json_encode($entry, JSON_THROW_ON_ERROR)),
+            array_merge($entries['findings'], $entries['posture'])
+        );
+    }
+
+    /**
+     * A partial subset cannot supersede the original event. A new finding, changed
+     * severity, escalation or new posture alert can still open a new event.
+     * @param array<string,mixed> $state
+     */
+    private function shouldPauseFindingAlerts(ScanSnapshot $snapshot, array $state): bool
+    {
+        $seen = $state['seen_exploited_map'] ?? [];
+        $legacy = !isset($state['identity_version']);
+        $pending = $snapshot->getUnobserved();
+        if ($legacy) {
+            $pending = array_column($pending, null, 'id');
+        }
+        if (!is_array($seen) || !array_intersect_key($pending, $seen)
+            || $this->hasEscalated($snapshot, $state)
+        ) {
+            return false;
+        }
+        $prior = $state['component_hashes'] ?? [];
+        return is_array($prior) && array_diff($this->componentHashes($snapshot, $legacy), $prior) === [];
     }
 
     /**
@@ -93,7 +137,12 @@ class AlertDeduplicator
      */
     public function hasEscalatedToActivelyExploited(ScanSnapshot $snapshot): bool
     {
-        $state = $this->stateStorage->getAlertState();
+        return $this->hasEscalated($snapshot, $this->stateStorage->getAlertState());
+    }
+
+    /** @param array<string, mixed> $state */
+    private function hasEscalated(ScanSnapshot $snapshot, array $state): bool
+    {
         $seenMap = is_array($state['seen_exploited_map'] ?? null) ? $state['seen_exploited_map'] : [];
 
         foreach ($snapshot->getFindings() as $finding) {
@@ -101,7 +150,7 @@ class AlertDeduplicator
                 continue;
             }
 
-            $findingId = $finding->getId();
+            $findingId = isset($state['identity_version']) ? $finding->getObservationKey() : $finding->getId();
             if (array_key_exists($findingId, $seenMap)
                 && $seenMap[$findingId] === false
                 && $finding->isActivelyExploited()
@@ -118,15 +167,24 @@ class AlertDeduplicator
      */
     public function determineEvent(ScanSnapshot $snapshot, ?\DateTimeImmutable $now = null): string
     {
-        $nowUtc = ($now ?? new \DateTimeImmutable('now', new \DateTimeZone('UTC')))
-            ->setTimezone(new \DateTimeZone('UTC'));
+        return $this->determineEventFromState(
+            $snapshot,
+            $this->upgradeIdentity($snapshot, $this->stateStorage->getAlertState()),
+            $now ?? new \DateTimeImmutable('now')
+        );
+    }
 
-        $state = $this->stateStorage->getAlertState();
+    /** @param array<string, mixed> $state */
+    private function determineEventFromState(ScanSnapshot $snapshot, array $state, \DateTimeImmutable $now): string
+    {
         $lastHash = is_string($state['last_hash'] ?? null) && $state['last_hash'] !== ''
             ? $state['last_hash']
             : null;
 
-        if ($this->hasEscalatedToActivelyExploited($snapshot)) {
+        if ($this->shouldPauseFindingAlerts($snapshot, $state)) {
+            return $this->heartbeatEvent($state, $now);
+        }
+        if ($this->hasEscalated($snapshot, $state)) {
             return self::EVENT_SECURITY_ALERT;
         }
 
@@ -144,15 +202,21 @@ class AlertDeduplicator
 
         if ($this->configProvider->isWeeklyCriticalReminderEnabled() && $this->hasActiveCriticalFindings($snapshot)) {
             $lastAlertAt = $this->parseTimestamp($state['last_alert_at'] ?? null);
-            if ($lastAlertAt === null || $this->isIntervalElapsed($lastAlertAt, $nowUtc, self::WEEKLY_INTERVAL_SECONDS)) {
+            if ($lastAlertAt === null || $this->isIntervalElapsed($lastAlertAt, $now, self::WEEKLY_INTERVAL_SECONDS)) {
                 return self::EVENT_WEEKLY_REMINDER;
             }
         }
 
+        return $this->heartbeatEvent($state, $now);
+    }
+
+    /** @param array<string,mixed> $state */
+    private function heartbeatEvent(array $state, \DateTimeImmutable $now): string
+    {
         if ($this->configProvider->isHeartbeatEnabled()) {
             $lastHeartbeatAt = $this->parseTimestamp($state['last_heartbeat_at'] ?? null);
             if ($lastHeartbeatAt === null
-                || $this->isIntervalElapsed($lastHeartbeatAt, $nowUtc, self::WEEKLY_INTERVAL_SECONDS)
+                || $this->isIntervalElapsed($lastHeartbeatAt, $now, self::WEEKLY_INTERVAL_SECONDS)
             ) {
                 return self::EVENT_CRON_HEARTBEAT;
             }
@@ -171,17 +235,38 @@ class AlertDeduplicator
             return;
         }
 
-        $nowUtc = ($now ?? new \DateTimeImmutable('now', new \DateTimeZone('UTC')))
-            ->setTimezone(new \DateTimeZone('UTC'));
-        $nowIso = $nowUtc->format(\DateTimeInterface::ATOM);
+        $this->stateStorage->saveAlertState($this->withEventRecorded(
+            $this->stateStorage->getAlertState(),
+            $snapshot,
+            $eventType,
+            $now ?? new \DateTimeImmutable('now')
+        ));
+    }
 
-        $state = $this->stateStorage->getAlertState();
+    /**
+     * @param array<string, mixed> $state
+     * @return array<string, mixed>
+     */
+    private function withEventRecorded(
+        array $state,
+        ScanSnapshot $snapshot,
+        string $eventType,
+        \DateTimeImmutable $now
+    ): array {
+        $nowIso = $this->formatTimestamp($now);
+        if ($eventType === self::EVENT_CRON_HEARTBEAT && $this->shouldPauseFindingAlerts($snapshot, $state)) {
+            $state['last_heartbeat_at'] = $nowIso;
+            $state['last_event_type'] = $eventType;
+            return $state;
+        }
         $minSeverity = $this->configProvider->getMinSeverity();
         $hasActionableIssues = $this->filterActionableFindings($snapshot, $minSeverity) !== []
             || $this->filterPostureAlerts($snapshot) !== [];
 
         $state['last_hash'] = $hasActionableIssues ? $this->computeStateHash($snapshot, $minSeverity) : null;
+        $state['identity_version'] = 2;
         $state['seen_exploited_map'] = $this->buildSeenExploitedMap($snapshot);
+        $state['component_hashes'] = $this->componentHashes($snapshot);
         $state['last_event_type'] = $eventType;
 
         if ($eventType === self::EVENT_SECURITY_ALERT || $eventType === self::EVENT_WEEKLY_REMINDER) {
@@ -192,7 +277,167 @@ class AlertDeduplicator
             $state['last_heartbeat_at'] = $nowIso;
         }
 
+        return $state;
+    }
+
+    /**
+     * Existing flags supply the cadence baseline. Receipts start with the next newly scheduled event.
+     *
+     * @param list<string> $enabledChannels
+     * @return array<string, string>
+     */
+    public function planDeliveries(ScanSnapshot $snapshot, array $enabledChannels, \DateTimeImmutable $now): array
+    {
+        $originalState = $this->stateStorage->getAlertState();
+        $state = $this->upgradeIdentity($snapshot, $originalState);
+        $paused = $this->shouldPauseFindingAlerts($snapshot, $state);
+        $storedEvents = is_array($state['delivery_events'] ?? null) ? $state['delivery_events'] : [];
+        $events = $storedEvents;
+        $eventType = $enabledChannels === []
+            ? self::EVENT_NONE : $this->determineEventFromState($snapshot, $state, $now);
+        $securityFingerprint = null;
+        if (!$paused && (isset($events[self::EVENT_SECURITY_ALERT]) || $eventType === self::EVENT_SECURITY_ALERT)) {
+            $securityFingerprint = $this->securityFingerprint($snapshot);
+            if (($events[self::EVENT_SECURITY_ALERT]['fingerprint'] ?? null) !== $securityFingerprint) {
+                unset($events[self::EVENT_SECURITY_ALERT]);
+            }
+        }
+        if (!$paused && ($eventType === self::EVENT_SECURITY_ALERT || !$this->hasActiveCriticalFindings($snapshot))) {
+            unset($events[self::EVENT_WEEKLY_REMINDER]);
+        }
+
+        if ($eventType !== self::EVENT_NONE) {
+            $events[$eventType] = [
+                'scheduled_at' => $this->formatTimestamp($now),
+                'fingerprint' => $eventType === self::EVENT_SECURITY_ALERT ? $securityFingerprint : null,
+                'channels' => array_fill_keys($enabledChannels, ['attempts' => 0]),
+            ];
+            $state = $this->withEventRecorded($state, $snapshot, $eventType, $now);
+        } elseif (!isset($events[self::EVENT_SECURITY_ALERT])) {
+            $state = $this->withResolvedState($snapshot, $state);
+        }
+
+        if ($events !== $storedEvents) {
+            $state['delivery_events'] = $events;
+        }
+        if ($state !== $originalState) {
+            $this->stateStorage->saveAlertState($state);
+        }
+
+        $plan = [];
+        // A heartbeat can describe the gap. A retry must still include its original subject.
+        $eligible = $paused ? [self::EVENT_CRON_HEARTBEAT] : self::EVENT_PRIORITY;
+        foreach ($eligible as $type) {
+            if (($type === self::EVENT_WEEKLY_REMINDER && !$this->configProvider->isWeeklyCriticalReminderEnabled())
+                || ($type === self::EVENT_CRON_HEARTBEAT && !$this->configProvider->isHeartbeatEnabled())
+            ) {
+                continue;
+            }
+            $event = $events[$type] ?? null;
+            $scheduledAt = $this->parseTimestamp($event['scheduled_at'] ?? null);
+            if ($scheduledAt === null || $now < $scheduledAt
+                || $this->isIntervalElapsed($scheduledAt, $now, self::WEEKLY_INTERVAL_SECONDS)
+            ) {
+                continue;
+            }
+            foreach ($enabledChannels as $code) {
+                $receipt = $event['channels'][$code] ?? null;
+                if (!isset($plan[$code]) && is_array($receipt) && $this->isAttemptDue($receipt, $now)) {
+                    $plan[$code] = $type;
+                }
+            }
+        }
+
+        return $plan;
+    }
+
+    /**
+     * Reserve an attempt before transport I/O so an interrupted run still observes the retry limit.
+     */
+    public function beginAttempt(string $eventType, string $code, \DateTimeImmutable $now): void
+    {
+        $state = $this->stateStorage->getAlertState();
+        $receipt = $state['delivery_events'][$eventType]['channels'][$code];
+        $delay = self::RETRY_DELAYS_SECONDS[$receipt['attempts']] ?? null;
+        $receipt['attempts']++;
+        $receipt['last_attempt_at'] = $this->formatTimestamp($now);
+        $receipt['next_attempt_at'] = $delay === null
+            ? null
+            : $this->formatTimestamp($now->setTimestamp($now->getTimestamp() + $delay));
+        $state['delivery_events'][$eventType]['channels'][$code] = $receipt;
         $this->stateStorage->saveAlertState($state);
+    }
+
+    public function acknowledgeAttempt(string $eventType, string $code, \DateTimeImmutable $now): void
+    {
+        $state = $this->stateStorage->getAlertState();
+        $state['delivery_events'][$eventType]['channels'][$code]['acknowledged_at'] = $this->formatTimestamp($now);
+        $state['delivery_events'][$eventType]['channels'][$code]['next_attempt_at'] = null;
+        $this->stateStorage->saveAlertState($state);
+    }
+
+    /** @param array<string, mixed> $receipt */
+    private function isAttemptDue(array $receipt, \DateTimeImmutable $now): bool
+    {
+        if (isset($receipt['acknowledged_at'])) {
+            return false;
+        }
+
+        $nextAttemptAt = $this->parseTimestamp($receipt['next_attempt_at'] ?? null);
+        return ($receipt['attempts'] ?? null) === 0 || ($nextAttemptAt !== null && $now >= $nextAttemptAt);
+    }
+
+    /**
+     * Only re-key receipts when the full legacy event can be reconstructed.
+     * During gaps keep its original hashes until the same subjects return.
+     * @param array<string,mixed> $state
+     * @return array<string,mixed>
+     */
+    private function upgradeIdentity(ScanSnapshot $snapshot, array $state): array
+    {
+        if (isset($state['identity_version']) || !is_string($state['last_hash'] ?? null)
+            || $this->shouldPauseFindingAlerts($snapshot, $state)
+        ) {
+            return $state;
+        }
+        $min = $this->configProvider->getMinSeverity();
+        if ($state['last_hash'] !== $this->stateHash($snapshot, $min, true)) {
+            return $state;
+        }
+        $legacy = [];
+        foreach ($snapshot->getFindings() as $finding) {
+            if ($finding->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE) {
+                // A shared legacy ID is safe only when both subjects contributed
+                // the same exploited flag to the original, otherwise lossy, map.
+                if (isset($legacy[$finding->getId()]) && $legacy[$finding->getId()] !== $finding->isActivelyExploited()) {
+                    return $state;
+                }
+                $legacy[$finding->getId()] = $finding->isActivelyExploited();
+            }
+        }
+        ksort($legacy);
+        if ($legacy !== ($state['seen_exploited_map'] ?? [])) {
+            return $state;
+        }
+        $fingerprint = hash('sha256', json_encode([
+            $state['last_hash'], array_keys(array_filter($legacy)),
+        ], JSON_THROW_ON_ERROR));
+        if (($state['delivery_events'][self::EVENT_SECURITY_ALERT]['fingerprint'] ?? null) === $fingerprint) {
+            $state['delivery_events'][self::EVENT_SECURITY_ALERT]['fingerprint'] = $this->securityFingerprint($snapshot);
+        }
+        $state['identity_version'] = 2;
+        $state['last_hash'] = $this->computeStateHash($snapshot, $min);
+        $state['seen_exploited_map'] = $this->buildSeenExploitedMap($snapshot);
+        $state['component_hashes'] = $this->componentHashes($snapshot);
+        return $state;
+    }
+
+    private function securityFingerprint(ScanSnapshot $snapshot): string
+    {
+        return hash('sha256', json_encode(
+            [$this->computeStateHash($snapshot), array_keys(array_filter($this->buildSeenExploitedMap($snapshot)))],
+            JSON_THROW_ON_ERROR
+        ));
     }
 
     /**
@@ -201,25 +446,38 @@ class AlertDeduplicator
      */
     public function syncResolvedState(ScanSnapshot $snapshot): void
     {
+        $state = $this->stateStorage->getAlertState();
+        $resolved = $this->withResolvedState($snapshot, $state);
+        if ($resolved !== $state) {
+            $this->stateStorage->saveAlertState($resolved);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $state
+     * @return array<string, mixed>
+     */
+    private function withResolvedState(ScanSnapshot $snapshot, array $state): array
+    {
         $minSeverity = $this->configProvider->getMinSeverity();
         $hasActionableIssues = $this->filterActionableFindings($snapshot, $minSeverity) !== []
             || $this->filterPostureAlerts($snapshot) !== [];
 
-        if ($hasActionableIssues) {
-            return;
+        if ($hasActionableIssues || $this->shouldPauseFindingAlerts($snapshot, $state)) {
+            return $state;
         }
 
-        $state = $this->stateStorage->getAlertState();
         $hadHash = is_string($state['last_hash'] ?? null) && $state['last_hash'] !== '';
         $hadSeenMap = is_array($state['seen_exploited_map'] ?? null) && $state['seen_exploited_map'] !== [];
 
         if (!$hadHash && !$hadSeenMap) {
-            return;
+            return $state;
         }
 
         $state['last_hash'] = null;
         $state['seen_exploited_map'] = [];
-        $this->stateStorage->saveAlertState($state);
+        unset($state['component_hashes']);
+        return $state;
     }
 
     /**
@@ -284,7 +542,7 @@ class AlertDeduplicator
         $map = [];
         foreach ($snapshot->getFindings() as $finding) {
             if ($finding->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE) {
-                $map[$finding->getId()] = $finding->isActivelyExploited();
+                $map[$finding->getObservationKey()] = $finding->isActivelyExploited();
             }
         }
 
@@ -337,5 +595,10 @@ class AlertDeduplicator
         int $intervalSeconds
     ): bool {
         return ($now->getTimestamp() - $previous->getTimestamp()) >= $intervalSeconds;
+    }
+
+    private function formatTimestamp(\DateTimeImmutable $date): string
+    {
+        return $date->setTimezone(new \DateTimeZone('UTC'))->format(\DateTimeInterface::ATOM);
     }
 }

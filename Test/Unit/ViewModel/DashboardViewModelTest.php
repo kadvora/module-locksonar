@@ -17,6 +17,69 @@ use PHPUnit\Framework\TestCase;
 
 final class DashboardViewModelTest extends TestCase
 {
+    public function testUnreadableSnapshotIsNotFirstRun(): void
+    {
+        $state = self::createStub(StateStorageInterface::class);
+        $state->method('getLastSnapshot')->willThrowException(
+            new \Kadvora\LockSonar\Model\Feed\StateStorageException('State read failed.')
+        );
+        $model = new DashboardViewModel(
+            $state,
+            self::createStub(ScopeConfigInterface::class),
+            self::createStub(UrlInterface::class),
+            self::createStub(AuthorizationInterface::class)
+        );
+        self::assertNull($model->getSnapshot());
+        self::assertTrue($model->hasSnapshotError());
+        self::assertStringContainsString('unavailable', $model->getSnapshotLabel(null));
+    }
+
+    public function testManualScanIsIndependentOfCron(): void
+    {
+        foreach ([false, true] as $enabled) {
+            $config = self::createStub(ScopeConfigInterface::class);
+            $config->method('isSetFlag')->willReturnMap([['locksonar/general/enabled', 'default', null, $enabled]]);
+            $auth = self::createStub(AuthorizationInterface::class);
+            $auth->method('isAllowed')->willReturn(true);
+            $model = new DashboardViewModel(
+                self::createStub(StateStorageInterface::class),
+                $config,
+                self::createStub(UrlInterface::class),
+                $auth
+            );
+            self::assertSame($enabled, $model->isScheduleEnabled());
+            self::assertTrue($model->canRunScan());
+        }
+    }
+
+    public function testLegacyFailureDoesNotLabelTheAttemptAsAnAssessment(): void
+    {
+        $legacy = $this->createSnapshot([])->toArray();
+        unset($legacy['failed_attempt_at'], $legacy['retained_status'], $legacy['coverage']);
+        $legacy['feed']['error'] = 'Feed offline';
+        $label = $this->createViewModel()->getSnapshotLabel(ScanSnapshot::fromArray($legacy));
+        self::assertStringContainsString('No assessment available', $label);
+    }
+
+    public function testFailedRefreshNamesLastAssessmentOnlyWhenRetained(): void
+    {
+        $model = $this->createViewModel();
+        $previous = $this->createSnapshot([]);
+        foreach ([null, $previous] as $saved) {
+            $failed = ScanSnapshot::failedAttempt(
+                '2026-12-17T10:00:00Z',
+                'Unavailable',
+                $previous->getEnvironment(),
+                FeedMetadata::fromArray([]),
+                $saved
+            );
+            $label = $model->getSnapshotLabel($failed);
+            self::assertStringContainsString('Failed attempt', $label);
+            self::assertStringContainsString('2026-12-17 10:00 UTC', $label);
+            self::assertStringContainsString($saved ? '2026-12-16 14:00 UTC' : 'No assessment', $label);
+        }
+    }
+
     public function testGetKpiSummaryComputesExactCriticalOrExploitedAndCategoryCounts(): void
     {
         $viewModel = $this->createViewModel();

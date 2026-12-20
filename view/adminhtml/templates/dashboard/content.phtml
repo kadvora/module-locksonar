@@ -15,14 +15,35 @@ $viewModel = $block->getData('view_model');
 $overrideSnapshot = $block->getData('snapshot');
 $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $viewModel->getSnapshot();
 ?>
-<?php if ($snapshot === null): ?>
+<?php if ($snapshot === null && $viewModel->hasSnapshotError()): ?>
+    <section class="ls-panel" role="alert">
+        <h2><?= $escaper->escapeHtml(__('Unable to read the saved assessment')) ?></h2>
+        <p><?= $escaper->escapeHtml(__('Reload this page. If the problem persists, ask your administrator to check the LockSonar log.')) ?></p>
+    </section>
+<?php elseif ($snapshot === null || !$snapshot->hasAssessment()): ?>
     <section class="ls-panel ls-empty-onboarding">
-        <h2><?= $escaper->escapeHtml(__('Ready for First Passive Security Assessment')) ?></h2>
-        <p>
-            <?= $escaper->escapeHtml(__(
-                'LockSonar inspects your installation in strict read-only mode against cryptographically signed Ed25519 threat intelligence without impacting the storefront or modifying project files.'
-            )) ?>
-        </p>
+        <h2><?= $escaper->escapeHtml($snapshot === null
+            ? __('Run your first assessment')
+            : __('No assessment available')) ?></h2>
+        <?php if ($snapshot !== null): ?>
+            <div class="ls-alert-banner ls-alert-warn" role="alert">
+                <strong><?= $escaper->escapeHtml(__('The feed could not be verified. Check the feed settings and try again.')) ?></strong>
+                <?php foreach ($snapshot->getErrors() as $error): ?>
+                    <p><?= $escaper->escapeHtml($error) ?></p>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+        <p><?= $escaper->escapeHtml(__(
+            'LockSonar retrieves the signed feed and checks your installation locally. Enabled alert channels may receive results.'
+        )) ?></p>
+        <?php if ($viewModel->canRunScan()): ?>
+            <?php if ($viewModel->canConfigure()): ?>
+                <p><?= $escaper->escapeHtml(__('Check the store label, feed and alerts in Configuration. Scheduling is optional.')) ?></p>
+            <?php endif; ?>
+            <p><?= $escaper->escapeHtml(__('Run a scan, then review coverage and any findings.')) ?></p>
+        <?php else: ?>
+            <p><?= $escaper->escapeHtml(__('Ask an administrator with scan permission to run the first assessment.')) ?></p>
+        <?php endif; ?>
         <div class="ls-empty-actions">
             <?php if ($viewModel->canRunScan()): ?>
                 <button type="button"
@@ -32,28 +53,41 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                     <span data-role="ls-btn-label"><?= $escaper->escapeHtml(__('Run Scan Now')) ?></span>
                 </button>
             <?php endif; ?>
-            <?php if ($viewModel->canConfigure()): ?>
-                <a class="ls-btn ls-btn-secondary"
-                   href="<?= $escaper->escapeUrl($viewModel->getConfigUrl()) ?>">
-                    <?= $escaper->escapeHtml(__('Configure Feed & Alerts')) ?>
-                </a>
-            <?php endif; ?>
         </div>
     </section>
 <?php else: ?>
     <?php
     $kpi = $viewModel->getKpiSummary($snapshot);
+    $partial = $snapshot->getCoverage()['status'] === 'partial';
+    $evidence = $snapshot->getCoverage()['evidence'] ?? null;
     $env = $snapshot->getEnvironment();
     $feed = $snapshot->getFeed();
     $findings = $viewModel->getOrderedFindings($snapshot);
     $postureResults = $snapshot->getPostureResults();
     ?>
 
+    <?php if ($snapshot->getWarnings() !== []): ?>
+        <section class="ls-alert-banner ls-alert-warn" role="alert">
+            <strong><?= $escaper->escapeHtml($partial ? __('Partial coverage') : __('Assessment notices')) ?></strong>
+            <ul>
+                <?php foreach ($snapshot->getWarnings() as $error): ?>
+                    <li><?= $escaper->escapeHtml($error) ?></li>
+                <?php endforeach; ?>
+            </ul>
+        </section>
+    <?php endif; ?>
+
+    <?php if (!$partial): ?>
+        <p class="ls-coverage"><?= $escaper->escapeHtml($snapshot->getCoverage()['status'] === 'complete'
+            ? __('Coverage complete for the configured checks. Results are limited to the available catalog.')
+            : __('Coverage unknown. Run a new assessment.')) ?></p>
+    <?php endif; ?>
+
     <section class="ls-kpi-grid" aria-label="<?= $escaper->escapeHtmlAttr(__('Security Overview Metrics')) ?>">
         <!-- KPI 1: Global Status -->
         <article class="ls-kpi-card ls-kpi-tone-<?= $escaper->escapeHtmlAttr($kpi['overall_tone']) ?>">
             <div class="ls-kpi-head">
-                <span class="ls-kpi-label"><?= $escaper->escapeHtml(__('Global Security State')) ?></span>
+                <span class="ls-kpi-label"><?= $escaper->escapeHtml(__('Exposure status')) ?></span>
                 <span class="ls-badge ls-badge-<?= $escaper->escapeHtmlAttr($kpi['overall_tone']) ?>">
                     <?= $escaper->escapeHtml($kpi['overall_label']) ?>
                 </span>
@@ -79,14 +113,20 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
             </div>
             <div class="ls-kpi-title">
                 <?= $escaper->escapeHtml($viewModel->formatDistributionLabel($env->getDistribution())) ?>
-                <strong><?= $escaper->escapeHtml($env->getBaseVersion() !== '' ? $env->getBaseVersion() : 'unknown') ?></strong>
+                <strong><?= $escaper->escapeHtml($env->getDistributionVersion() !== '' ? $env->getDistributionVersion() : 'unknown') ?></strong>
             </div>
             <div class="ls-kpi-meta">
                 <span><?= $escaper->escapeHtml(__('Branch %1', $env->getBranch() !== '' ? $env->getBranch() : 'unknown')) ?></span>
                 <?php if ($env->getPatchTools() !== []): ?>
                     <span>&middot;</span>
-                    <span><?= $escaper->escapeHtml(implode(', ', $env->getPatchTools())) ?></span>
+                    <span><?= $escaper->escapeHtml(__('Detected %1', implode(', ', $env->getPatchTools()))) ?></span>
                 <?php endif; ?>
+                <span><?= $escaper->escapeHtml(match ($env->getPatchStatus()) {
+                    'consulted' => __('patch-status queried'),
+                    'failed' => __('patch-status failed'),
+                    'no_adapter' => __('No patch status adapter'),
+                    default => __('Patch status not checked'),
+                }) ?></span>
             </div>
         </article>
 
@@ -98,7 +138,9 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                     <span class="ls-badge <?= $feed->isSignatureValid() ? 'ls-badge-pass' : 'ls-badge-fail' ?>">
                         <?= $escaper->escapeHtml($feed->isSignatureValid() ? 'VALID' : 'INVALID') ?>
                     </span>
-                    <?php if ($feed->isStale()): ?>
+                    <?php if ($snapshot->getFailedAttemptAt() !== null): ?>
+                        <span class="ls-badge ls-badge-warn"><?= $escaper->escapeHtml(__('Unavailable')) ?></span>
+                    <?php elseif ($feed->isStale()): ?>
                         <span class="ls-badge ls-badge-warn">STALE</span>
                     <?php else: ?>
                         <span class="ls-badge ls-badge-info">FRESH</span>
@@ -119,19 +161,23 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
         <article class="ls-kpi-card ls-kpi-actions-card">
             <div class="ls-kpi-head">
                 <span class="ls-kpi-label"><?= $escaper->escapeHtml(__('Posture & On-Demand Scan')) ?></span>
-                <span class="ls-badge <?= $kpi['posture_fail'] > 0 ? 'ls-badge-fail' : ($kpi['posture_warn'] > 0 ? 'ls-badge-warn' : 'ls-badge-pass') ?>">
-                    <?= $escaper->escapeHtml(__('PCI %1/%2', $kpi['posture_pass'], $kpi['posture_total'])) ?>
+                <span class="ls-badge <?= $kpi['posture_fail'] > 0 ? 'ls-badge-fail' : ($partial || $kpi['posture_warn'] > 0 ? 'ls-badge-warn' : 'ls-badge-pass') ?>">
+                    <?= $escaper->escapeHtml($postureResults === [] ? __('Not assessed') : __('PCI %1/%2', $kpi['posture_pass'], $kpi['posture_total'])) ?>
                 </span>
             </div>
             <div class="ls-kpi-metric">
-                <span class="ls-kpi-number"><?= (int) $kpi['posture_pass'] ?> / <?= (int) $kpi['posture_total'] ?></span>
-                <span class="ls-kpi-unit">
-                    <?php if ($postureAttention > 0): ?>
-                        <?= $escaper->escapeHtml(__('%1 need attention', $postureAttention)) ?>
-                    <?php else: ?>
-                        <?= $escaper->escapeHtml(__('Posture controls passed')) ?>
-                    <?php endif; ?>
-                </span>
+                <?php if ($postureResults === []): ?>
+                    <span class="ls-kpi-unit"><?= $escaper->escapeHtml(__('No posture checks recorded')) ?></span>
+                <?php else: ?>
+                    <span class="ls-kpi-number"><?= (int) $kpi['posture_pass'] ?> / <?= (int) $kpi['posture_total'] ?></span>
+                    <span class="ls-kpi-unit">
+                        <?php if ($postureAttention > 0): ?>
+                            <?= $escaper->escapeHtml(__('%1 need attention', $postureAttention)) ?>
+                        <?php else: ?>
+                            <?= $escaper->escapeHtml(__('Controls passed')) ?>
+                        <?php endif; ?>
+                    </span>
+                <?php endif; ?>
             </div>
             <div class="ls-quick-action-buttons">
                 <?php if ($viewModel->canRunScan()): ?>
@@ -151,8 +197,8 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
     <?php if ($viewModel->canExportReports()): ?>
         <section class="ls-export-bar" aria-label="<?= $escaper->escapeHtmlAttr(__('One-Click Report Exports')) ?>">
             <div class="ls-export-label">
-                <strong><?= $escaper->escapeHtml(__('1-Click Evidence & Engineering Export')) ?></strong>
-                <span><?= $escaper->escapeHtml(__('Deployment-agnostic briefs ready for Jira, GitLab, GitHub, or client audits.')) ?></span>
+                <strong><?= $escaper->escapeHtml(__('Share the assessment')) ?></strong>
+                <span><?= $escaper->escapeHtml(__('Briefs include the store label, versions, findings, comparison details and checks. Review before sharing. To save a PDF, open the report and choose Print.')) ?></span>
             </div>
             <div class="ls-export-actions">
                 <button type="button"
@@ -169,21 +215,72 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                    href="<?= $escaper->escapeUrl($viewModel->getExecutiveReportUrl()) ?>"
                    target="_blank"
                    rel="noopener noreferrer">
-                    <?= $escaper->escapeHtml(__('Open Printable Executive & PCI-DSS Report')) ?>
+                    <?= $escaper->escapeHtml(__('Open executive report')) ?>
                 </a>
             </div>
         </section>
     <?php endif; ?>
 
-    <?php if ($snapshot->getErrors() !== []): ?>
-        <section class="ls-alert-banner ls-alert-warn" role="alert">
-            <strong><?= $escaper->escapeHtml(__('Scan / Intelligence Feed Notices')) ?></strong>
-            <ul>
-                <?php foreach ($snapshot->getErrors() as $error): ?>
-                    <li><?= $escaper->escapeHtml($error) ?></li>
+    <?php $comparison = $snapshot->getComparison(); ?>
+    <?php if ($comparison !== null): ?>
+        <?php
+        $counts = array_count_values(array_column($comparison['rows'], 'change'));
+        $labels = [
+            'new' => __('Newly listed'),
+            'present' => __('Still listed'),
+            'verified_absent' => __('Verified absent'),
+            'not_checked' => __('Not checked'),
+        ];
+        ?>
+        <section class="ls-panel ls-changes">
+            <div class="ls-panel-header">
+                <div>
+                    <h2><?= $escaper->escapeHtml(__('Changes since %1', $viewModel->formatUtcDateTime($comparison['previous_at']))) ?></h2>
+                    <p><?= $escaper->escapeHtml(__('Newly listed findings may predate this scan. Verified absence applies only to the rule checked.')) ?></p>
+                </div>
+            </div>
+            <dl class="ls-change-totals">
+                <?php foreach ($labels as $key => $label): ?>
+                    <div class="ls-change-<?= $escaper->escapeHtmlAttr($key) ?>">
+                        <dt><?= $escaper->escapeHtml($label) ?></dt>
+                        <dd><?= (int) ($counts[$key] ?? 0) ?></dd>
+                    </div>
                 <?php endforeach; ?>
-            </ul>
+            </dl>
+            <?php if (!empty($counts['not_checked'])): ?>
+                <p class="ls-change-note"><?= $escaper->escapeHtml(__('“Not checked” means the change could not be verified. Review any current finding before closing the issue.')) ?></p>
+            <?php endif; ?>
+            <?php if ($comparison['rows'] !== []): ?>
+                <details data-role="ls-comparison">
+                    <summary data-role="ls-comparison-toggle"><?= $escaper->escapeHtml(__('Compare status and evidence by ID')) ?></summary>
+                    <ul class="ls-change-list">
+                        <?php foreach ($comparison['rows'] as $row): ?>
+                            <li>
+                                <div>
+                                    <strong><?= $escaper->escapeHtml($row['id']) ?></strong>
+                                    <span><?= $escaper->escapeHtml($row['domain'] === 'core' ? __('Core') : __('Extension')) ?></span>
+                                    <b><?= $escaper->escapeHtml($labels[$row['change']]) ?></b>
+                                </div>
+                                <div>
+                                    <strong><?= $escaper->escapeHtml(__('Previous')) ?></strong>
+                                    <span><?= $escaper->escapeHtml($row['previous_status'] ?? __('No entry')) ?></span>
+                                    <span><?= $escaper->escapeHtml($row['previous_source'] ?? '—') ?></span>
+                                </div>
+                                <div>
+                                    <strong><?= $escaper->escapeHtml(__('Current')) ?></strong>
+                                    <span><?= $escaper->escapeHtml($row['status'] ?? $labels[$row['change']]) ?></span>
+                                    <span><?= $escaper->escapeHtml($row['source'] ?? '—') ?></span>
+                                </div>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                </details>
+            <?php endif; ?>
         </section>
+    <?php elseif ($snapshot->hasOversizedComparison()): ?>
+        <p class="ls-coverage"><?= $escaper->escapeHtml(__('Comparison unavailable. The summary exceeded 128 KiB. Current findings are still available.')) ?></p>
+    <?php elseif ($snapshot->getFailedAttemptAt() === null): ?>
+        <p class="ls-coverage"><?= $escaper->escapeHtml(__('Comparison unavailable. Two comparable local assessments within 30 days are required.')) ?></p>
     <?php endif; ?>
 
     <!-- Prioritized Vulnerabilities & Patches Table -->
@@ -191,20 +288,36 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
         <div class="ls-panel-header">
             <div>
                 <h2><?= $escaper->escapeHtml(__('Prioritized Vulnerabilities & Isolated Patches')) ?></h2>
-                <p><?= $escaper->escapeHtml(__('Sorted by real risk priority by default (active exposure, active exploitation, severity & CVSS). Click any column header to re-sort, including chronological patch chain order.')) ?></p>
+                <p>
+                    <?= $escaper->escapeHtml($env->isInventoryComplete()
+                        ? __('Production package inventory available.')
+                        : __('Production package inventory incomplete.')) ?>
+                    <?php if ($evidence !== null): ?>
+                        <?= $escaper->escapeHtml(__(
+                            'The catalog contains %1 third-party records. Of %2 matching core rules, %3 had conclusive file checks.',
+                            $evidence['third_party_records'],
+                            $evidence['matched_core_rules'],
+                            $evidence['conclusive_file_rules']
+                        )) ?>
+                    <?php else: ?>
+                        <?= $escaper->escapeHtml(__('Catalog and direct file check counts unavailable.')) ?>
+                    <?php endif; ?>
+                </p>
             </div>
-            <span class="ls-count-pill" data-role="ls-findings-count" data-total="<?= (int) count($findings) ?>">
+            <span class="ls-count-pill" data-role="ls-findings-count" role="status" data-total="<?= (int) count($findings) ?>">
                 <?= $escaper->escapeHtml(__('%1 finding(s)', count($findings))) ?>
             </span>
         </div>
 
-        <?php if ($findings === []): ?>
+        <?php if ($findings === [] && $partial): ?>
+            <p><?= $escaper->escapeHtml(__('No findings recorded. Review the coverage notices and run the scan again.')) ?></p>
+        <?php elseif ($findings === []): ?>
             <div class="ls-protected-box">
                 <strong><?= $escaper->escapeHtml(__('No Active Vulnerability Exposures Detected')) ?></strong>
-                <p><?= $escaper->escapeHtml(__('All tracked core advisories, isolated security patches, and third-party extension advisories match a protected state for this snapshot.')) ?></p>
+                <p><?= $escaper->escapeHtml(__('No findings were recorded for the evaluated rules.')) ?></p>
             </div>
         <?php else: ?>
-            <div class="ls-table-toolbar" role="toolbar" aria-label="<?= $escaper->escapeHtmlAttr(__('Filter and search findings')) ?>">
+            <div class="ls-table-toolbar" role="group" aria-label="<?= $escaper->escapeHtmlAttr(__('Filter and search findings')) ?>">
                 <div class="ls-filter-group">
                     <button type="button"
                             class="ls-filter-btn is-active"
@@ -336,8 +449,8 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                         data-role="ls-sort"
                                         data-sort-key="exposure"
                                         data-default-dir="desc"
-                                        data-label="<?= $escaper->escapeHtmlAttr(__('Exposure Days')) ?>">
-                                    <span><?= $escaper->escapeHtml(__('Exposure Days')) ?></span>
+                                        data-label="<?= $escaper->escapeHtmlAttr(__('Days Observed')) ?>">
+                                    <span><?= $escaper->escapeHtml(__('Days Observed')) ?></span>
                                     <span class="ls-sort-indicator" aria-hidden="true"></span>
                                 </button>
                             </th>
@@ -392,6 +505,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                 data-filter-critical="<?= $isCriticalOrExploited ? '1' : '0' ?>"
                                 data-filter-mitigated="<?= $isMitigated ? '1' : '0' ?>">
                                 <td class="ls-col-seq">
+                                    <span class="ls-mobile-label"><?= $escaper->escapeHtml(__('Patch order')) ?></span>
                                     <div class="ls-seq-stack">
                                         <?php if ($finding->getSequenceOrder() > 0): ?>
                                             <span class="ls-seq-pill">#<?= (int) $finding->getSequenceOrder() ?></span>
@@ -412,12 +526,13 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                 <?php $priorityRank++; ?>
                                 <td class="ls-col-advisory">
                                     <div class="ls-advisory-head">
-                                        <strong class="ls-advisory-id"><?= $escaper->escapeHtml($finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId()) ?></strong>
+                                        <strong class="ls-advisory-id"><?= $escaper->escapeHtml($advisorySortId) ?></strong>
                                         <span class="ls-badge ls-badge-<?= $escaper->escapeHtmlAttr($severityTone) ?>">
                                             <?= $escaper->escapeHtml($finding->getSeverity()) ?>
                                         </span>
                                         <?php if ($finding->getCvssScore() !== null): ?>
-                                            <span class="ls-mono ls-muted">CVSS <?= $escaper->escapeHtml(number_format($finding->getCvssScore(), 1)) ?></span>
+                                            <span class="ls-mono ls-muted">CVSS <?= $escaper->escapeHtml(number_format($finding->getCvssScore(), 1)) ?>
+                                                (<?= $escaper->escapeHtml($finding->getCvssSource()) ?>)</span>
                                         <?php endif; ?>
                                     </div>
                                     <div class="ls-advisory-title"><?= $escaper->escapeHtml($finding->getTitle()) ?></div>
@@ -468,19 +583,32 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                     </div>
                                 </td>
                                 <td class="ls-col-days">
+                                    <span class="ls-mobile-label"><?= $escaper->escapeHtml(__('Days observed')) ?></span>
                                     <?php if ($finding->getExposureDays() !== null): ?>
                                         <strong class="ls-exposure-days"><?= (int) $finding->getExposureDays() ?>d</strong>
-                                        <?php if ($finding->getFirstExposedAt() !== null): ?>
-                                            <div class="ls-muted ls-small"><?= $escaper->escapeHtml(__('Since %1', $viewModel->formatUtcDate($finding->getFirstExposedAt()))) ?></div>
-                                        <?php endif; ?>
+                                    <?php elseif ($finding->hasObservationGap()): ?>
+                                        <strong><?= $escaper->escapeHtml(__('Observation gap')) ?></strong>
                                     <?php else: ?>
-                                        <span class="ls-muted">&mdash;</span>
+                                        <span class="ls-muted"><?= $escaper->escapeHtml(__('Unknown')) ?></span>
                                     <?php endif; ?>
+                                    <div class="ls-muted ls-small">
+                                        <?= $escaper->escapeHtml(__('First observed')) ?><br>
+                                        <?= $escaper->escapeHtml($finding->getFirstExposedAt()
+                                            ? $viewModel->formatUtcDate($finding->getFirstExposedAt()) : __('Unknown')) ?>
+                                    </div>
+                                    <div class="ls-muted ls-small">
+                                        <?= $escaper->escapeHtml(__('Published')) ?><br>
+                                        <?= $escaper->escapeHtml($finding->getPublishedAt()
+                                            ? $viewModel->formatUtcDate($finding->getPublishedAt()) : __('Unknown')) ?>
+                                    </div>
                                 </td>
                                 <td class="ls-col-details">
                                     <?php if ($hasDetails): ?>
                                         <details class="ls-details">
-                                            <summary><?= $escaper->escapeHtml(__('Inspect mitigations & guidance')) ?></summary>
+                                            <summary>
+                                                <?= $escaper->escapeHtml(__('Inspect mitigations & guidance')) ?>
+                                                <span class="ls-sr-only"><?= $escaper->escapeHtml($advisorySortId) ?></span>
+                                            </summary>
                                             <div class="ls-details-body">
                                                 <?php if ($finding->getPrerequisites() !== []): ?>
                                                     <div class="ls-detail-block">
@@ -580,7 +708,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                 <p><?= $escaper->escapeHtml(__('Read-only configuration and hardening controls evaluated without accessing secrets or modifying application state.')) ?></p>
             </div>
             <span class="ls-count-pill">
-                <?= $escaper->escapeHtml(__('%1/%2 Passed', $kpi['posture_pass'], $kpi['posture_total'])) ?>
+                <?= $escaper->escapeHtml($postureResults === [] ? __('Not assessed') : __('%1/%2 Passed', $kpi['posture_pass'], $kpi['posture_total'])) ?>
             </span>
         </div>
 

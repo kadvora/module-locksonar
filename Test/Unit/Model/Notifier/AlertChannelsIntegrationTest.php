@@ -8,20 +8,19 @@ use Kadvora\LockSonar\Api\Data\FeedMetadata;
 use Kadvora\LockSonar\Api\Data\Finding;
 use Kadvora\LockSonar\Api\Data\PostureResult;
 use Kadvora\LockSonar\Api\Data\ScanSnapshot;
+use Kadvora\LockSonar\Api\NotificationChannelInterface;
 use Kadvora\LockSonar\Api\StateStorageInterface;
 use Kadvora\LockSonar\Model\Feed\HttpResponse;
-use Kadvora\LockSonar\Model\Notification\AdminInboxNotifier;
 use Kadvora\LockSonar\Model\Notifier\AlertDeduplicator;
 use Kadvora\LockSonar\Model\Notifier\Channel\CloudRelayChannel;
 use Kadvora\LockSonar\Model\Notifier\Channel\TelegramChannel;
 use Kadvora\LockSonar\Model\Notifier\Channel\WebhookChannel;
+use Kadvora\LockSonar\Model\Notifier\DeliveryResult;
 use Kadvora\LockSonar\Model\Notifier\HttpPostClientInterface;
 use Kadvora\LockSonar\Model\Notifier\MessageFormatter;
 use Kadvora\LockSonar\Model\Notifier\NotificationPool;
 use Kadvora\LockSonar\Model\Notifier\NotifierConfigProvider;
 use Kadvora\LockSonar\Model\Security\OutboundUrlGuard;
-use Magento\AdminNotification\Model\Inbox;
-use Magento\AdminNotification\Model\InboxFactory;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Encryption\EncryptorInterface;
 use Magento\Store\Model\StoreManagerInterface;
@@ -285,7 +284,7 @@ final class AlertChannelsIntegrationTest extends TestCase
         self::assertSame('Bearer ' . $apiKey, $captured['headers']['Authorization']);
         self::assertSame('tenant-acme-prod-19', $captured['headers']['X-LockSonar-Store-Id']);
         self::assertSame(AlertDeduplicator::EVENT_SECURITY_ALERT, $captured['headers']['X-LockSonar-Event']);
-        self::assertSame(MessageFormatter::SCHEMA_VERSION, $captured['headers']['X-LockSonar-Schema-Version']);
+        self::assertSame(MessageFormatter::EXECUTIVE_SCHEMA_VERSION, $captured['headers']['X-LockSonar-Schema-Version']);
         self::assertSame(
             'sha256=' . hash_hmac('sha256', $captured['jsonBody'], $apiKey),
             $captured['headers']['X-LockSonar-Signature']
@@ -295,6 +294,9 @@ final class AlertChannelsIntegrationTest extends TestCase
         self::assertSame('tenant-acme-prod-19', $decoded['relay_metadata']['store_identifier']);
         self::assertSame('+34611222333', $decoded['relay_metadata']['destination_phone']);
         self::assertSame('whatsapp', $decoded['relay_metadata']['channel_hint']);
+        self::assertArrayNotHasKey('active_findings', $decoded);
+        self::assertArrayNotHasKey('posture_alerts', $decoded);
+        self::assertStringNotContainsString('APSB26-001', $decoded['rendered_message']);
 
         // SSRF targets must be rejected before any HTTP call
         foreach ([
@@ -454,28 +456,194 @@ final class AlertChannelsIntegrationTest extends TestCase
         self::assertCount(4, $deliveries);
     }
 
-    public function testAdminInboxNotifierRedactsSecretsWhenInboxWriteThrows(): void
+    public function testPartialDeliveryRetriesOnlyTheFailedChannelAndPreservesWeeklyCadence(): void
     {
-        $inbox = $this->createStub(Inbox::class);
-        $inbox->method('addCritical')->willThrowException(
-            new \RuntimeException('DB error on mysql://admin:TopSecretDbPass@db:3306/magento Bearer sk_live_admin_inbox_999')
+        $storage = $this->createInMemoryStorage();
+        $config = $this->createConfigProvider([NotifierConfigProvider::XML_PATH_WEEKLY_CRITICAL_REMINDER => '1']);
+        $webhook = $this->createMock(NotificationChannelInterface::class);
+        $this->configureChannel($webhook, 'webhook');
+        $webhook->expects(self::exactly(2))->method('send')->willReturnCallback(
+            static fn (ScanSnapshot $snapshot, string $event): DeliveryResult =>
+                new DeliveryResult('webhook', true, 'OK', 200, $event)
+        );
+        $email = $this->createMock(NotificationChannelInterface::class);
+        $this->configureChannel($email, 'email');
+        $email->expects(self::exactly(3))->method('send')->willReturnOnConsecutiveCalls(
+            new DeliveryResult('email', false, 'Synthetic timeout'),
+            new DeliveryResult('email', true, 'OK', null, AlertDeduplicator::EVENT_SECURITY_ALERT),
+            new DeliveryResult('email', true, 'OK', null, AlertDeduplicator::EVENT_WEEKLY_REMINDER)
         );
 
-        $inboxFactory = $this->createStub(InboxFactory::class);
-        $inboxFactory->method('create')->willReturn($inbox);
+        $pool = new NotificationPool(new AlertDeduplicator($storage, $config), new NullLogger(), [$webhook, $email]);
+        $snapshot = $this->makeSnapshot([$this->makeFinding(1, Finding::SEVERITY_CRITICAL, true)]);
+        $now = new \DateTimeImmutable('2026-12-16T10:00:00+00:00');
+        $event = AlertDeduplicator::EVENT_SECURITY_ALERT;
+        $first = $pool->dispatchSnapshot($snapshot, $now);
+        self::assertTrue($first['webhook']->isSuccess());
+        self::assertFalse($first['email']->isSuccess());
 
-        $logger = $this->createMemoryLogger();
-        $notifier = new AdminInboxNotifier($inboxFactory, $logger);
+        $state = $storage->getAlertState();
+        $receipts = $state['delivery_events'][$event]['channels'];
+        self::assertSame('2026-12-16T10:00:00+00:00', $receipts['webhook']['acknowledged_at']);
+        self::assertSame('2026-12-16T11:00:00+00:00', $receipts['email']['next_attempt_at']);
+        self::assertArrayNotHasKey('acknowledged_at', $receipts['email']);
+        self::assertSame([], $pool->dispatchSnapshot($snapshot, $now->modify('+59 minutes')));
 
-        $count = $notifier->notifyNewCriticalExposures(
-            $this->makeSnapshot([$this->makeFinding(1, Finding::SEVERITY_CRITICAL, true)])
+        $pool = new NotificationPool(new AlertDeduplicator($storage, $config), new NullLogger(), [$webhook, $email]);
+        $retry = $pool->dispatchSnapshot($snapshot, $now->modify('+1 hour'));
+        self::assertSame(['email'], array_keys($retry));
+        self::assertTrue($retry['email']->isSuccess());
+        $receipts = $storage->getAlertState()['delivery_events'][$event]['channels'];
+        self::assertSame(2, $receipts['email']['attempts']);
+        self::assertSame('2026-12-16T11:00:00+00:00', $receipts['email']['acknowledged_at']);
+        self::assertNull($receipts['email']['next_attempt_at']);
+        self::assertSame([], $pool->dispatchSnapshot($snapshot, $now->modify('+6 days')));
+
+        $weekly = $pool->dispatchSnapshot($snapshot, $now->modify('+7 days'));
+        self::assertSame(['webhook', 'email'], array_keys($weekly));
+        self::assertSame(AlertDeduplicator::EVENT_WEEKLY_REMINDER, $weekly['email']->getEventType());
+        self::assertSame(AlertDeduplicator::EVENT_WEEKLY_REMINDER, $weekly['webhook']->getEventType());
+    }
+
+    public function testTotalFailureIsBoundedAndResolvedFindingsCanOpenANewEvent(): void
+    {
+        $storage = $this->createInMemoryStorage();
+        $deduplicator = new AlertDeduplicator($storage, $this->createConfigProvider([]));
+        $channel = $this->createMock(NotificationChannelInterface::class);
+        $this->configureChannel($channel, 'webhook');
+        $event = AlertDeduplicator::EVENT_SECURITY_ALERT;
+        $failure = new DeliveryResult('webhook', false, 'Synthetic timeout', null, $event);
+        $channel->expects(self::exactly(4))->method('send')->willReturn($failure);
+        $pool = new NotificationPool($deduplicator, new NullLogger(), [$channel]);
+        $snapshot = $this->makeSnapshot([$this->makeFinding(1, Finding::SEVERITY_CRITICAL, true)]);
+        $now = new \DateTimeImmutable('2026-12-16T10:00:00+00:00');
+
+        self::assertSame(['webhook' => $failure], $pool->dispatchSnapshot($snapshot, $now));
+        self::assertSame([], $pool->dispatchSnapshot($snapshot, $now->modify('+5 minutes')));
+        self::assertSame(['webhook' => $failure], $pool->dispatchSnapshot($snapshot, $now->modify('+1 hour')));
+        $receipt = $storage->getAlertState()['delivery_events'][$event]['channels']['webhook'];
+        self::assertSame('2026-12-17T11:00:00+00:00', $receipt['next_attempt_at']);
+        self::assertSame([], $pool->dispatchSnapshot($snapshot, $now->modify('+24 hours')));
+        self::assertSame(['webhook' => $failure], $pool->dispatchSnapshot($snapshot, $now->modify('+25 hours')));
+        self::assertSame([], $pool->dispatchSnapshot($snapshot, $now->modify('+3 days')));
+        $receipt = $storage->getAlertState()['delivery_events'][$event]['channels']['webhook'];
+        self::assertSame(3, $receipt['attempts']);
+        self::assertNull($receipt['next_attempt_at']);
+        self::assertArrayNotHasKey('acknowledged_at', $receipt);
+
+        $resolved = $this->makeSnapshot([], [], ScanSnapshot::STATUS_PROTECTED);
+        self::assertSame([], $pool->dispatchSnapshot($resolved, $now->modify('+4 days')));
+        self::assertSame(['webhook' => $failure], $pool->dispatchSnapshot($snapshot, $now->modify('+5 days')));
+        self::assertSame(1, $storage->getAlertState()['delivery_events'][$event]['channels']['webhook']['attempts']);
+        self::assertSame([], $pool->dispatchSnapshot($resolved, $now->modify('+5 days +10 minutes')));
+        self::assertSame([], $pool->dispatchSnapshot($resolved, $now->modify('+6 days')));
+    }
+
+    public function testLegacyStateKeepsItsCadenceUntilTheNextEvent(): void
+    {
+        $storage = $this->createInMemoryStorage();
+        $deduplicator = new AlertDeduplicator($storage, $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_WEEKLY_CRITICAL_REMINDER => '1',
+            NotifierConfigProvider::XML_PATH_HEARTBEAT_ENABLED => '1',
+        ]));
+        $now = new \DateTimeImmutable('2026-12-16T10:00:00+00:00');
+        $snapshot = $this->makeSnapshot([$this->makeFinding(1, Finding::SEVERITY_CRITICAL, false)]);
+        $legacy = [
+            'last_hash' => $deduplicator->computeStateHash($snapshot),
+            'last_alert_at' => $now->format(\DateTimeInterface::ATOM),
+            'last_heartbeat_at' => $now->format(\DateTimeInterface::ATOM),
+            'seen_exploited_map' => ['LSN-INT-0001' => false],
+        ];
+        $storage->saveAlertState($legacy);
+        $channel = $this->createMock(NotificationChannelInterface::class);
+        $this->configureChannel($channel, 'webhook');
+        $channel->expects(self::once())->method('send')->with(
+            $snapshot,
+            AlertDeduplicator::EVENT_WEEKLY_REMINDER,
+            'technical'
+        )->willReturn(new DeliveryResult('webhook', true, 'OK', 200, AlertDeduplicator::EVENT_WEEKLY_REMINDER));
+        $pool = new NotificationPool($deduplicator, new NullLogger(), [$channel]);
+        self::assertSame([], $pool->dispatchSnapshot($snapshot, $now->modify('+1 day')));
+        self::assertSame($legacy, $storage->getAlertState());
+        self::assertArrayHasKey('webhook', $pool->dispatchSnapshot($snapshot, $now->modify('+7 days')));
+        self::assertSame($legacy['last_heartbeat_at'], $storage->getAlertState()['last_heartbeat_at']);
+    }
+
+    public function testExecutiveWebhookUsesTheSameMinimalJsonFieldsForAlertsAndConnectivityTests(): void
+    {
+        $config = $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_WEBHOOK_ENDPOINT_URL => 'https://receiver.example/alerts',
+            NotifierConfigProvider::XML_PATH_WEBHOOK_RECIPIENT_PROFILE => 'executive',
+            'web/secure/base_url' => 'https://internal-store.example/',
+        ]);
+        $posted = [];
+        $httpClient = $this->createMock(HttpPostClientInterface::class);
+        $httpClient->expects(self::exactly(2))->method('postJson')->willReturnCallback(
+            static function (string $url, string $body, array $headers) use (&$posted): HttpResponse {
+                $posted[] = [json_decode($body, true, flags: JSON_THROW_ON_ERROR), $headers];
+                return new HttpResponse(200, '{}');
+            }
         );
+        $channel = new WebhookChannel(
+            $config,
+            new MessageFormatter(),
+            $httpClient,
+            new NullLogger(),
+            $this->createPublicDnsUrlGuard()
+        );
+        $snapshot = $this->makeSnapshot(
+            [$this->makeFinding(1, Finding::SEVERITY_CRITICAL, true)],
+            [new PostureResult('synthetic_check', 'Internal fixture', PostureResult::STATUS_FAIL, '6.4', 'Internal detail', '')]
+        );
+        self::assertTrue($channel->send($snapshot, AlertDeduplicator::EVENT_SECURITY_ALERT, 'executive')->isSuccess());
+        self::assertTrue($channel->sendTest()->isSuccess());
 
-        self::assertSame(0, $count);
-        $logged = implode("\n", $logger->messages);
-        self::assertStringContainsString('Failed to record Admin Inbox notification', $logged);
-        self::assertStringNotContainsString('TopSecretDbPass', $logged);
-        self::assertStringNotContainsString('sk_live_admin_inbox_999', $logged);
+        foreach ($posted as [$payload, $headers]) {
+            self::assertSame(
+                ['event_type', 'schema_version', 'generated_at', 'recipient_profile', 'store_context', 'summary'],
+                array_keys($payload)
+            );
+            self::assertSame(['store_label' => 'Magento Store'], $payload['store_context']);
+            self::assertSame(
+                ['overall_status', 'active_critical_count', 'active_important_count', 'mitigated_disabled_count', 'posture_failures_count'],
+                array_keys($payload['summary'])
+            );
+            self::assertSame('executive', $payload['recipient_profile']);
+            self::assertSame('2.0', $payload['schema_version']);
+            self::assertSame($payload['schema_version'], $headers['X-LockSonar-Schema-Version']);
+        }
+        self::assertSame(1, $posted[0][0]['summary']['active_critical_count']);
+        self::assertSame(1, $posted[0][0]['summary']['posture_failures_count']);
+        self::assertSame(DeliveryResult::EVENT_TEST_ALERT, $posted[1][0]['event_type']);
+        self::assertSame(0, $posted[1][0]['summary']['active_critical_count']);
+    }
+
+    public function testExposureDurationIsDescribedAsLocallyObserved(): void
+    {
+        $formatter = new MessageFormatter();
+        $snapshot = $this->makeSnapshot([$this->makeFinding(1, Finding::SEVERITY_CRITICAL, true)]);
+        $event = AlertDeduplicator::EVENT_SECURITY_ALERT;
+        self::assertStringContainsString(
+            'Exposure Days Observed Locally: 6',
+            $formatter->formatPlainText($snapshot, $event, 'technical')
+        );
+        self::assertStringContainsString(
+            'Exposure Days Observed Locally:</strong> 6',
+            $formatter->formatHtml($snapshot, $event, 'technical')
+        );
+        self::assertStringContainsString(
+            'Longest Locally Observed Active Exposure: 6 day(s).',
+            $formatter->formatPlainText($snapshot, $event, 'executive')
+        );
+    }
+
+    private function configureChannel(
+        NotificationChannelInterface&\PHPUnit\Framework\MockObject\MockObject $channel,
+        string $code
+    ): void {
+        $channel->method('getCode')->willReturn($code);
+        $channel->method('isEnabled')->willReturn(true);
+        $channel->method('getRecipientProfile')->willReturn('technical');
     }
 
     /**

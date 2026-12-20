@@ -5,5 +5,8 @@
         <job name="locksonar_security_scan" instance="Kadvora\LockSonar\Cron\ScanJob" method="execute">
             <schedule>0 * * * *</schedule>
         </job>
+        <job name="locksonar_history_cleanup" instance="Kadvora\LockSonar\Cron\HistoryPurger" method="execute">
+            <schedule>17 * * * *</schedule>
+        </job>
     </group>
 </config>

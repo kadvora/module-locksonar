@@ -10,6 +10,7 @@ use Kadvora\LockSonar\Api\Data\PostureResult;
 use Kadvora\LockSonar\Api\Data\ScanSnapshot;
 use Kadvora\LockSonar\Model\Notifier\AlertDeduplicator;
 use Kadvora\LockSonar\Model\Notifier\MessageFormatter;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class MessageFormatterTest extends TestCase
@@ -21,6 +22,218 @@ final class MessageFormatterTest extends TestCase
         'git apply',
         'setup:upgrade',
     ];
+
+    /** @return iterable<string, array{string, string}> */
+    public static function heartbeatFormats(): iterable
+    {
+        foreach ([MessageFormatter::PROFILE_TECHNICAL, MessageFormatter::PROFILE_EXECUTIVE] as $profile) {
+            yield $profile . ' plain text' => ['formatPlainText', $profile];
+            yield $profile . ' HTML' => ['formatHtml', $profile];
+            yield $profile . ' Telegram' => ['formatTelegramHtml', $profile];
+        }
+    }
+
+    #[DataProvider('heartbeatFormats')]
+    public function testHeartbeatWarnsAboutPartialAndUnknownCoverage(string $method, string $profile): void
+    {
+        $formatter = new MessageFormatter();
+        $issue = 'Synthetic inventory at /private/inventory.json was unavailable.';
+        $scenarios = [
+            [$this->createHeartbeatSnapshot(ScanSnapshot::STATUS_MAINTENANCE_NEEDED, [$issue]), 'partial'],
+            [$this->createHeartbeatSnapshot(ScanSnapshot::STATUS_MAINTENANCE_NEEDED, ['Only 5 of 6 controls ran.'], 5), 'partial'],
+            [$this->createHeartbeatSnapshot(ScanSnapshot::STATUS_PROTECTED, null), 'unknown'],
+        ];
+
+        foreach ($scenarios as [$snapshot, $coverageStatus]) {
+            foreach ([AlertDeduplicator::EVENT_SECURITY_ALERT, AlertDeduplicator::EVENT_WEEKLY_REMINDER] as $event) {
+                $message = $formatter->$method($snapshot, $event, $profile);
+                self::assertStringContainsString('Scan coverage is ' . $coverageStatus, $message);
+                self::assertStringNotContainsString('Posture Healthy', $message);
+            }
+            $output = $formatter->$method($snapshot, AlertDeduplicator::EVENT_CRON_HEARTBEAT, $profile);
+
+            self::assertStringContainsString('Scan coverage is ' . $coverageStatus, $output);
+            self::assertMatchesRegularExpression('/Maintenance Recommended|MAINTENANCE_NEEDED/', $output);
+            self::assertDoesNotMatchRegularExpression(
+                '/Posture Healthy|No active security exposures|routine maintenance|planned maintenance\.|Protected/i',
+                $output
+            );
+            $this->assertNoSchedulerHealthClaim($output);
+            self::assertStringNotContainsString('/private/inventory.json', $output);
+            self::assertStringNotContainsString(
+                ScanSnapshot::STATUS_PROTECTED,
+                $formatter->formatSubject($snapshot, AlertDeduplicator::EVENT_CRON_HEARTBEAT, $profile)
+            );
+        }
+    }
+
+    #[DataProvider('heartbeatFormats')]
+    public function testCompleteHeartbeatReportsAssessmentWithoutClaimingSchedulerHealth(string $method, string $profile): void
+    {
+        $formatter = new MessageFormatter();
+        foreach ([ScanSnapshot::STATUS_PROTECTED, ScanSnapshot::STATUS_MAINTENANCE_NEEDED] as $status) {
+            $snapshot = $this->createHeartbeatSnapshot($status, [], 6);
+            $output = $formatter->$method($snapshot, AlertDeduplicator::EVENT_CRON_HEARTBEAT, $profile);
+
+            self::assertMatchesRegularExpression(
+                $status === ScanSnapshot::STATUS_PROTECTED
+                    ? '/Protected/i'
+                    : '/Maintenance Recommended|MAINTENANCE_NEEDED/',
+                $output
+            );
+            self::assertStringNotContainsString('Scan coverage is', $output);
+            if ($status === ScanSnapshot::STATUS_MAINTENANCE_NEEDED) {
+                self::assertDoesNotMatchRegularExpression('/Posture Healthy|routine maintenance/i', $output);
+            }
+            $this->assertNoSchedulerHealthClaim($output);
+        }
+    }
+
+    #[DataProvider('heartbeatFormats')]
+    public function testPartialHeartbeatPreservesRealUrgency(string $method, string $profile): void
+    {
+        $formatter = new MessageFormatter();
+        $finding = Finding::fromArray([
+            'id' => 'TEST-001',
+            'advisory_id' => 'TEST-001',
+            'title' => 'Synthetic critical finding',
+            'severity' => Finding::SEVERITY_CRITICAL,
+            'status' => Finding::STATUS_ACTIVE_EXPOSURE,
+            'actively_exploited' => true,
+        ]);
+        $snapshot = $this->createHeartbeatSnapshot(
+            ScanSnapshot::STATUS_CRITICAL_EXPOSURE,
+            ['Only 5 of 6 controls ran.'],
+            5,
+            [$finding]
+        );
+        $output = $formatter->$method($snapshot, AlertDeduplicator::EVENT_CRON_HEARTBEAT, $profile);
+
+        self::assertStringContainsString('Scan coverage is partial', $output);
+        self::assertMatchesRegularExpression('/Critical Exposure Detected|CRITICAL_EXPOSURE/', $output);
+        if ($profile === MessageFormatter::PROFILE_EXECUTIVE) {
+            $urgency = match ($method) {
+                'formatPlainText' => 'Immediate Urgency',
+                'formatHtml' => 'Immediate Business Risk',
+                'formatTelegramHtml' => 'Escalate immediately',
+            };
+            self::assertStringContainsString($urgency, $output);
+            self::assertLessThan(strpos($output, 'Scan coverage is partial'), strpos($output, $urgency));
+            self::assertStringNotContainsString('TEST-001', $output);
+        } else {
+            self::assertStringContainsString('EXPLOITED', $output);
+            self::assertStringContainsString('TEST-001', $output);
+        }
+        $this->assertNoSchedulerHealthClaim($output);
+    }
+
+    public function testExecutiveHeartbeatPrioritizesCriticalAggregateStatusWithoutFindingDetails(): void
+    {
+        $formatter = new MessageFormatter();
+        $snapshot = $this->createHeartbeatSnapshot(
+            ScanSnapshot::STATUS_CRITICAL_EXPOSURE,
+            ['Synthetic internal coverage issue.']
+        );
+        foreach ([
+            'formatPlainText' => 'High Priority',
+            'formatHtml' => 'Urgent Action Needed',
+            'formatTelegramHtml' => 'Prioritize critical remediation',
+        ] as $method => $urgency) {
+            $output = $formatter->$method(
+                $snapshot,
+                AlertDeduplicator::EVENT_CRON_HEARTBEAT,
+                MessageFormatter::PROFILE_EXECUTIVE
+            );
+            self::assertStringContainsString($urgency, $output);
+            self::assertStringContainsString('Scan coverage is partial', $output);
+        }
+    }
+
+    public function testUnverifiedProtectedStatusCannotReachWebhookOrSubject(): void
+    {
+        $formatter = new MessageFormatter();
+        $snapshot = $this->createHeartbeatSnapshot(ScanSnapshot::STATUS_PROTECTED, null);
+        foreach (['technical', 'executive'] as $profile) {
+            $subject = $formatter->formatSubject($snapshot, 'security_alert', $profile);
+            self::assertStringNotContainsStringIgnoringCase('protected', $subject);
+            $payload = $formatter->buildWebhookPayload($snapshot, 'cron_heartbeat', $profile, 'Test', '');
+            self::assertSame('MAINTENANCE_NEEDED', $payload['summary']['overall_status']);
+        }
+    }
+
+    public function testHeartbeatExecutiveWebhookKeepsExactMinimizedContract(): void
+    {
+        $formatter = new MessageFormatter();
+        $snapshot = $this->createHeartbeatSnapshot(
+            ScanSnapshot::STATUS_MAINTENANCE_NEEDED,
+            ['Synthetic internal coverage issue.'],
+            5
+        );
+        self::assertSame(
+            [
+                'event_type' => 'cron_heartbeat',
+                'schema_version' => '2.0',
+                'generated_at' => '2026-12-16T02:00:00+00:00',
+                'recipient_profile' => 'executive',
+                'store_context' => ['store_label' => 'Test Store'],
+                'summary' => [
+                    'overall_status' => ScanSnapshot::STATUS_MAINTENANCE_NEEDED,
+                    'active_critical_count' => 0,
+                    'active_important_count' => 0,
+                    'mitigated_disabled_count' => 0,
+                    'posture_failures_count' => 0,
+                ],
+            ],
+            $formatter->buildWebhookPayload(
+                $snapshot,
+                AlertDeduplicator::EVENT_CRON_HEARTBEAT,
+                MessageFormatter::PROFILE_EXECUTIVE,
+                'Test Store',
+                'shop.example'
+            )
+        );
+    }
+
+    private function assertNoSchedulerHealthClaim(string $output): void
+    {
+        self::assertDoesNotMatchRegularExpression(
+            '/active and healthy|operating normally|on schedule|monitoring is active/i',
+            $output
+        );
+    }
+
+    /**
+     * @param list<string>|null $coverageIssues
+     * @param list<Finding> $findings
+     */
+    private function createHeartbeatSnapshot(
+        string $status,
+        ?array $coverageIssues,
+        int $passedControls = 0,
+        array $findings = []
+    ): ScanSnapshot {
+        $postureResults = [];
+        for ($control = 1; $control <= $passedControls; $control++) {
+            $postureResults[] = new PostureResult(
+                'synthetic_control_' . $control,
+                'Synthetic Control',
+                PostureResult::STATUS_PASS,
+                'PCI-DSS 4.0',
+                'Control passed.',
+                ''
+            );
+        }
+
+        return new ScanSnapshot(
+            '2026-12-16T02:00:00+00:00',
+            $status,
+            new EnvironmentProfile(EnvironmentProfile::DIST_MAGENTO_OPEN_SOURCE, '2.4.9', '2.4.9', '8.4.28'),
+            new FeedMetadata('1.0', 'feed', '2026-12-16T01:00:00+00:00', 10, true, false, '2026-12-16T02:00:00+00:00'),
+            $findings,
+            $postureResults,
+            coverageIssues: $coverageIssues
+        );
+    }
 
     public function testTechnicalVsExecutiveFormattingDifferentiation(): void
     {

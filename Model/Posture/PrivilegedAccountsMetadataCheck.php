@@ -99,7 +99,7 @@ class PrivilegedAccountsMetadataCheck implements PostureCheckInterface
                 'PCI-DSS 4.0 Req 7.2.4 / 8.2.2',
                 'Unable to query aggregate metadata for active Admin users and wildcard integrations.',
                 'Verify database connectivity and inspect Admin users and API integrations manually in the Admin panel.',
-                []
+                ['measured' => false]
             );
         }
 

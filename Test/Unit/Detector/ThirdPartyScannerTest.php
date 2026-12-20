@@ -28,6 +28,52 @@ final class ThirdPartyScannerTest extends TestCase
         $this->removeDirectory($this->tempRoot);
     }
 
+    public function testInventoryCannotLeakAcrossRootsOrIncludeDevelopmentPackages(): void
+    {
+        $root = $this->tempRoot;
+        file_put_contents("$root/composer.lock", '{"packages":[{"name":"demo/ext","version":"1.0.0"}]}');
+        $inventory = \Kadvora\LockSonar\Model\Detector\ComposerInventory::forRoot($root);
+        file_put_contents("$root/app/composer.lock", json_encode([
+            'packages' => [['name' => ' DEMO/ext ', 'version' => ' 1.5.0 ']],
+            'packages-dev' => [['name' => 'demo/dev', 'version' => '1.0.0']],
+        ], JSON_THROW_ON_ERROR));
+        $findings = $this->createScanner()->scan([
+            ['composer_package' => 'demo/ext', 'vulnerable_version_range' => '<2.0.0'],
+            ['composer_package' => 'demo/dev', 'vulnerable_version_range' => '<2.0.0'],
+        ], "$root/app", [], [], inventory: $inventory);
+        self::assertCount(1, $findings);
+        self::assertSame('1.5.0', $findings[0]->getInstalledVersion());
+    }
+
+    public function testDirectMatchNeverLoadsRegisteredModules(): void
+    {
+        file_put_contents($this->tempRoot . '/composer.lock', '{"packages":[{"name":"demo/ext","version":"1.0.0"}]}');
+        $registrar = $this->createStub(ComponentRegistrarInterface::class);
+        $registrar->method('getPaths')->willThrowException(new \RuntimeException('Unnecessary metadata lookup.'));
+        $scanner = new ThirdPartyScanner(
+            $this->createStub(DirectoryList::class), $registrar, new SemverMatcher(),
+            new ReachabilityEvaluator($this->createStub(ModuleListInterface::class), $this->createStub(FullModuleList::class))
+        );
+        $results = $scanner->scan([
+            ['composer_package' => 'demo/ext', 'vulnerable_version_range' => '<2.0.0'],
+        ], $this->tempRoot);
+        self::assertSame('1.0.0', $results[0]->getInstalledVersion());
+    }
+
+    public function testPackageFallbackPreservesRegistryOrderAfterNamedLookup(): void
+    {
+        $modules = ['A_First' => $this->tempRoot . '/app', 'B_Second' => $this->tempRoot . '/app/code'];
+        file_put_contents($modules['A_First'] . '/composer.json', '{"name":"demo/ext","version":"1.0.0"}');
+        file_put_contents($modules['B_Second'] . '/composer.json', '{"name":"demo/ext","version":"1.5.0"}');
+        $records = [
+            ['magento_module_name' => 'B_Second', 'vulnerable_version_range' => '<2.0.0'],
+            ['composer_package' => 'demo/ext', 'vulnerable_version_range' => '<2.0.0'],
+        ];
+        $results = $this->createScanner()->scan($records, $this->tempRoot, $modules, []);
+        self::assertSame('1.5.0', $results[0]->getInstalledVersion());
+        self::assertSame('1.0.0', $results[1]->getInstalledVersion());
+    }
+
     public function testDetectsVulnerableComposerPackageAndSkipsPatchedOne(): void
     {
         $composerLock = [
@@ -136,6 +182,64 @@ final class ThirdPartyScannerTest extends TestCase
         self::assertSame('TP-ACME', $findings[0]->getId());
         self::assertSame(Finding::STATUS_MITIGATED_BY_DISABLED_MODULE, $findings[0]->getStatus());
         self::assertSame('1.2.0', $findings[0]->getInstalledVersion());
+    }
+
+    public function testDisjointIntervalsKeepTheGapAndDoNotInventAFixForALimit(): void
+    {
+        $matcher = new SemverMatcher();
+        $range = '<1.2.0||>=2.0.0,<=2.3.0';
+        self::assertTrue($matcher->satisfies('1.1.9', $range));
+        self::assertFalse($matcher->satisfies('1.2.0', $range));
+        self::assertFalse($matcher->satisfies('1.9.9', $range));
+        self::assertTrue($matcher->satisfies('2.0.0', $range));
+        self::assertTrue($matcher->satisfies('2.3.0', $range));
+        self::assertFalse($matcher->satisfies('2.3.1', $range));
+        file_put_contents($this->tempRoot . '/composer.lock', json_encode([
+            'packages' => [['name' => 'example/first', 'version' => '1.1.0']],
+        ], JSON_THROW_ON_ERROR));
+        $findings = $this->createScanner()->scan([[
+            'id' => 'LSN-OSV-TEST',
+            'composer_package' => 'example/first',
+            'vulnerable_version_range' => '>=1.0.0,<1.2.0',
+            'remediation_status' => 'MITIGATION_ONLY',
+            'fixed_version' => null,
+        ]]);
+        self::assertCount(1, $findings);
+        self::assertNull($findings[0]->getFixedVersion());
+    }
+
+    public function testScoreProvenanceSurvivesPersistenceAndCannotImplyFalsePrecision(): void
+    {
+        file_put_contents($this->tempRoot . '/composer.lock',
+            '{"packages":[{"name":"vendor/example","version":"1.0"}]}');
+        foreach (['reported', 'estimated', 'curated', null, 'other'] as $source) {
+            $results = $this->createScanner()->scan([[
+                'composer_package' => 'vendor/example', 'vulnerable_version_range' => '<2.0',
+                'cvss_score' => 7.5, 'cvss_source' => $source,
+            ]], $this->tempRoot, [], []);
+            $stored = Finding::fromArray($results[0]->withExposureWindow('2026-01-01', 0, true, [])->toArray());
+            self::assertSame(in_array($source, ['reported', 'curated'], true) ? 7.5 : null, $stored->getCvssScore());
+            self::assertSame(in_array($source, ['reported', 'estimated', 'curated'], true)
+                ? $source : 'unknown', $stored->toArray()['cvss_source']);
+        }
+    }
+
+    public function testComposerRangesAndUnparseableVersions(): void
+    {
+        $matcher = new SemverMatcher();
+        self::assertTrue($matcher->satisfies('1.9.9', '~1.2'));
+        self::assertFalse($matcher->satisfies('1.9.9', '~1.2.0'));
+        self::assertTrue($matcher->satisfies('1.2.9', '1.2.* || 3.*'));
+        self::assertNull($matcher->satisfies('dev-main', '<1.0'));
+        self::assertNull($matcher->satisfies('1.1', 'not-a-range'));
+        file_put_contents($this->tempRoot . '/composer.lock',
+            '{"packages":[{"name":"vendor/example","version":"dev-main"}]}');
+        $unknown = false;
+        $results = $this->createScanner()->scan([[
+            'composer_package' => 'vendor/example', 'vulnerable_version_range' => '<1.0',
+        ]], $this->tempRoot, [], [], $unknown);
+        self::assertSame([], $results);
+        self::assertTrue($unknown);
     }
 
     public function testSemverMatcherHandlesMagentoPatchSuffixes(): void

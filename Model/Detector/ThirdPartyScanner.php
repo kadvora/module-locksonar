@@ -32,17 +32,21 @@ class ThirdPartyScanner
         array $thirdPartyAdvisories,
         ?string $projectRoot = null,
         ?array $modulePathsOverride = null,
-        ?array $moduleStatesOverride = null
+        ?array $moduleStatesOverride = null,
+        bool &$indeterminate = false,
+        ?ComposerInventory $inventory = null,
+        ?AssessmentComparison $comparison = null
     ): array {
+        $indeterminate = false;
         if ($thirdPartyAdvisories === []) {
             return [];
         }
 
         $root = rtrim($projectRoot ?? $this->directoryList->getRoot(), DIRECTORY_SEPARATOR);
-        $composerPackages = $this->readComposerLockPackages($root);
-        $registeredModules = $this->inspectRegisteredModules(
-            $modulePathsOverride ?? $this->getRegisteredModulePaths()
-        );
+        $composerPackages = ComposerInventory::forRoot($root, $inventory)->versions;
+        $modulePaths = $modulePathsOverride;
+        $metadata = [];
+        $byPackage = null;
 
         $findings = [];
         foreach ($thirdPartyAdvisories as $advisory) {
@@ -65,25 +69,34 @@ class ThirdPartyScanner
 
             if ($composerPackage !== '' && isset($composerPackages[$composerPackage])) {
                 $installedVersion = $composerPackages[$composerPackage];
-            } elseif ($moduleName !== '' && isset($registeredModules[$moduleName])) {
-                $modInfo = $registeredModules[$moduleName];
-                if ($modInfo['composer_package'] !== null && isset($composerPackages[$modInfo['composer_package']])) {
-                    $installedVersion = $composerPackages[$modInfo['composer_package']];
-                    $detectionSource = 'third-party-composer-lock';
-                } elseif ($modInfo['version'] !== null) {
-                    $installedVersion = $modInfo['version'];
-                    $detectionSource = 'third-party-module-metadata';
-                }
-            } elseif ($composerPackage !== '') {
-                // Fallback match by composer.json inside app/code/ or vendor/ module dirs
-                foreach ($registeredModules as $regModuleName => $modInfo) {
-                    if ($modInfo['composer_package'] === $composerPackage && $modInfo['version'] !== null) {
-                        $installedVersion = $modInfo['version'];
+            } else {
+                $modulePaths ??= $this->getRegisteredModulePaths();
+                if ($moduleName !== '' && isset($modulePaths[$moduleName])) {
+                    $info = $metadata[$moduleName] ??= $this->inspectModule($modulePaths[$moduleName]);
+                    if ($info['composer_package'] !== null && isset($composerPackages[$info['composer_package']])) {
+                        $installedVersion = $composerPackages[$info['composer_package']];
+                    } else {
+                        $installedVersion = $info['version'];
+                        $detectionSource = 'third-party-module-metadata';
+                    }
+                } elseif ($composerPackage !== '') {
+                    // Index once, in registration order, only when we have to resolve a package by metadata.
+                    if ($byPackage === null) {
+                        $byPackage = [];
+                        foreach ($modulePaths as $name => $path) {
+                            $info = $metadata[$name] ??= $this->inspectModule($path);
+                            if ($info['composer_package'] !== null && $info['version'] !== null) {
+                                $byPackage[$info['composer_package']] ??= $name;
+                            }
+                        }
+                    }
+                    $match = $byPackage[$composerPackage] ?? null;
+                    if ($match !== null) {
+                        $installedVersion = $metadata[$match]['version'];
                         $detectionSource = 'third-party-module-metadata';
                         if ($moduleName === '') {
-                            $moduleName = $regModuleName;
+                            $moduleName = $match;
                         }
-                        break;
                     }
                 }
             }
@@ -92,7 +105,18 @@ class ThirdPartyScanner
                 continue;
             }
 
-            if (!$this->semverMatcher->satisfies($installedVersion, $vulnerableRange)) {
+            $matches = $this->semverMatcher->satisfies($installedVersion, $vulnerableRange);
+            $id = is_string($advisory['id'] ?? null) ? $advisory['id'] : ($composerPackage ?: $moduleName);
+            $comparison?->record(
+                'third_party', $id, [$composerPackage, $moduleName, $vulnerableRange, $detectionSource],
+                $matches === false && $detectionSource === 'third-party-composer-lock'
+                    && $composerPackage !== '' && isset($composerPackages[$composerPackage])
+                    ? 'version-outside-range' : null
+            );
+            if ($matches === null) {
+                $indeterminate = true;
+            }
+            if (!$matches) {
                 continue;
             }
 
@@ -119,15 +143,17 @@ class ThirdPartyScanner
             }
 
             $hygiene = is_array($advisory['post_patch_hygiene'] ?? null) ? $advisory['post_patch_hygiene'] : [];
-            $id = is_string($advisory['id'] ?? null) ? $advisory['id'] : ($composerPackage ?: $moduleName);
             $fallbackFixedVersion = is_string($advisory['fixed_version'] ?? null) && trim($advisory['fixed_version']) !== ''
                 ? trim($advisory['fixed_version'])
                 : null;
-            $resolvedFixedVersion = $this->semverMatcher->resolveBranchFixedVersion(
-                $installedVersion,
-                $vulnerableRange,
-                $fallbackFixedVersion
-            );
+            $mitigationOnly = ($advisory['remediation_status'] ?? null) === 'MITIGATION_ONLY';
+            $resolvedFixedVersion = $mitigationOnly
+                ? null
+                : $this->semverMatcher->resolveBranchFixedVersion(
+                    $installedVersion,
+                    $vulnerableRange,
+                    $fallbackFixedVersion
+                );
             $publishedAt = is_string($advisory['published_at'] ?? null) && trim($advisory['published_at']) !== ''
                 ? trim($advisory['published_at'])
                 : null;
@@ -162,7 +188,8 @@ class ThirdPartyScanner
                 $composerPackage !== '' ? $composerPackage : null,
                 ltrim($installedVersion, 'vV'),
                 $resolvedFixedVersion,
-                $publishedAt
+                $publishedAt,
+                is_string($advisory['cvss_source'] ?? null) ? $advisory['cvss_source'] : 'unknown'
             );
         }
 
@@ -186,98 +213,48 @@ class ThirdPartyScanner
     }
 
     /**
-     * @return array<string, string>
+     * Reads only composer.json and etc/module.xml in this registered module directory.
+     * @return array{composer_package: string|null, version: string|null}
      */
-    private function readComposerLockPackages(string $root): array
+    private function inspectModule(string $moduleDir): array
     {
-        $path = $root . DIRECTORY_SEPARATOR . 'composer.lock';
-        if (!is_file($path) || !is_readable($path)) {
-            return [];
-        }
+        $dir = rtrim($moduleDir, DIRECTORY_SEPARATOR);
+        $composerPackage = null;
+        $version = null;
 
-        $raw = file_get_contents($path);
-        if ($raw === false) {
-            return [];
-        }
-
-        try {
-            $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return [];
-        }
-
-        if (!is_array($decoded) || !is_array($decoded['packages'] ?? null)) {
-            return [];
-        }
-
-        $packages = [];
-        foreach ($decoded['packages'] as $package) {
-            if (!is_array($package)) {
-                continue;
-            }
-            $name = is_string($package['name'] ?? null) ? strtolower(trim($package['name'])) : '';
-            $version = is_string($package['version'] ?? null) ? trim($package['version']) : '';
-            if ($name !== '' && $version !== '') {
-                $packages[$name] = $version;
-            }
-        }
-
-        return $packages;
-    }
-
-    /**
-     * Reads only exact composer.json and etc/module.xml files inside each registered module directory.
-     *
-     * @param array<string, string> $modulePaths
-     * @return array<string, array{composer_package: string|null, version: string|null}>
-     */
-    private function inspectRegisteredModules(array $modulePaths): array
-    {
-        $result = [];
-        foreach ($modulePaths as $moduleName => $moduleDir) {
-            $dir = rtrim($moduleDir, DIRECTORY_SEPARATOR);
-            $composerPackage = null;
-            $version = null;
-
-            $composerFile = $dir . DIRECTORY_SEPARATOR . 'composer.json';
-            if (is_file($composerFile) && is_readable($composerFile)) {
-                $raw = @file_get_contents($composerFile);
-                if ($raw !== false) {
-                    try {
-                        $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-                        if (is_array($decoded)) {
-                            if (is_string($decoded['name'] ?? null) && trim($decoded['name']) !== '') {
-                                $composerPackage = strtolower(trim($decoded['name']));
-                            }
-                            if (is_string($decoded['version'] ?? null) && trim($decoded['version']) !== '') {
-                                $version = trim($decoded['version']);
-                            }
+        $composerFile = $dir . DIRECTORY_SEPARATOR . 'composer.json';
+        if (is_file($composerFile) && is_readable($composerFile)) {
+            $raw = @file_get_contents($composerFile);
+            if ($raw !== false) {
+                try {
+                    $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+                    if (is_array($decoded)) {
+                        if (is_string($decoded['name'] ?? null) && trim($decoded['name']) !== '') {
+                            $composerPackage = strtolower(trim($decoded['name']));
                         }
-                    } catch (\JsonException) {
-                        // Ignore malformed third-party composer.json
+                        if (is_string($decoded['version'] ?? null) && trim($decoded['version']) !== '') {
+                            $version = trim($decoded['version']);
+                        }
                     }
+                } catch (\JsonException) {
+                    // Ignore malformed third-party composer.json
                 }
             }
-
-            if ($version === null) {
-                $moduleXml = $dir . DIRECTORY_SEPARATOR . 'etc' . DIRECTORY_SEPARATOR . 'module.xml';
-                if (is_file($moduleXml) && is_readable($moduleXml)) {
-                    $xmlContent = @file_get_contents($moduleXml);
-                    if ($xmlContent !== false
-                        && preg_match('/setup_version\s*=\s*["\']([^"\']+)["\']/', $xmlContent, $matches) === 1
-                    ) {
-                        $version = trim($matches[1]);
-                    }
-                }
-            }
-
-            $result[$moduleName] = [
-                'composer_package' => $composerPackage,
-                'version' => $version,
-            ];
         }
 
-        return $result;
+        if ($version === null) {
+            $moduleXml = $dir . DIRECTORY_SEPARATOR . 'etc' . DIRECTORY_SEPARATOR . 'module.xml';
+            if (is_file($moduleXml) && is_readable($moduleXml)) {
+                $xmlContent = @file_get_contents($moduleXml);
+                if ($xmlContent !== false
+                    && preg_match('/setup_version\s*=\s*["\']([^"\']+)["\']/', $xmlContent, $matches) === 1
+                ) {
+                    $version = trim($matches[1]);
+                }
+            }
+        }
+
+        return ['composer_package' => $composerPackage, 'version' => $version];
     }
 
     /**

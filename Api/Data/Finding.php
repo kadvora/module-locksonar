@@ -78,7 +78,8 @@ final class Finding
         private readonly ?string $composerPackage = null,
         private readonly ?string $installedVersion = null,
         private readonly ?string $fixedVersion = null,
-        private readonly ?string $publishedAt = null
+        private readonly ?string $publishedAt = null,
+        private readonly string $cvssSource = 'unknown'
     ) {
     }
 
@@ -102,6 +103,16 @@ final class Finding
         return $this->targetType;
     }
 
+    public function getObservationDomain(): string
+    {
+        return $this->targetType === 'third_party' ? 'third_party' : 'core';
+    }
+
+    public function getObservationKey(): string
+    {
+        return $this->getObservationDomain() . ':' . $this->id;
+    }
+
     public function getSeverity(): string
     {
         return $this->severity;
@@ -109,7 +120,13 @@ final class Finding
 
     public function getCvssScore(): ?float
     {
-        return $this->cvssScore;
+        return in_array($this->cvssSource, ['reported', 'curated'], true) ? $this->cvssScore : null;
+    }
+
+    public function getCvssSource(): string
+    {
+        return in_array($this->cvssSource, ['reported', 'estimated', 'curated'], true)
+            ? $this->cvssSource : 'unknown';
     }
 
     public function getVendorPriority(): ?string
@@ -231,6 +248,11 @@ final class Finding
         return $this->firstExposedAt;
     }
 
+    public function hasObservationGap(): bool
+    {
+        return $this->firstExposedAt !== null && $this->exposureDays === null;
+    }
+
     public function getExposureDays(): ?int
     {
         return $this->exposureDays;
@@ -295,7 +317,8 @@ final class Finding
             $this->composerPackage,
             $this->installedVersion,
             $this->fixedVersion,
-            $this->publishedAt
+            $this->publishedAt,
+            $this->cvssSource
         );
     }
 
@@ -310,7 +333,8 @@ final class Finding
             'title' => $this->title,
             'target_type' => $this->targetType,
             'severity' => $this->severity,
-            'cvss_score' => $this->cvssScore,
+            'cvss_score' => $this->getCvssScore(),
+            'cvss_source' => $this->getCvssSource(),
             'vendor_priority' => $this->vendorPriority,
             'cves' => $this->cves,
             'status' => $this->status,
@@ -331,6 +355,7 @@ final class Finding
             ],
             'official_urls' => $this->officialUrls,
             'detection_source' => $this->detectionSource,
+            'first_observed_at' => $this->firstExposedAt,
             'first_exposed_at' => $this->firstExposedAt,
             'exposure_days' => $this->exposureDays,
             'composer_package' => $this->composerPackage,
@@ -385,10 +410,10 @@ final class Finding
             self::normalizeStringList($hygiene['steps'] ?? ($data['post_patch_hygiene_steps'] ?? [])),
             self::normalizeStringList($data['official_urls'] ?? []),
             (string) ($data['detection_source'] ?? 'unknown'),
-            isset($data['first_exposed_at']) && $data['first_exposed_at'] !== ''
-                ? (string) $data['first_exposed_at']
+            isset($data['first_observed_at']) && $data['first_observed_at'] !== ''
+                ? (string) $data['first_observed_at']
                 : null,
-            isset($data['exposure_days']) && is_numeric($data['exposure_days']) ? (int) $data['exposure_days'] : null,
+            isset($data['first_observed_at'], $data['exposure_days']) && is_numeric($data['exposure_days']) ? (int) $data['exposure_days'] : null,
             isset($data['composer_package']) && $data['composer_package'] !== ''
                 ? (string) $data['composer_package']
                 : null,
@@ -398,7 +423,8 @@ final class Finding
             isset($data['fixed_version']) && $data['fixed_version'] !== ''
                 ? (string) $data['fixed_version']
                 : null,
-            isset($data['published_at']) && $data['published_at'] !== '' ? (string) $data['published_at'] : null
+            isset($data['published_at']) && $data['published_at'] !== '' ? (string) $data['published_at'] : null,
+            is_string($data['cvss_source'] ?? null) ? $data['cvss_source'] : 'unknown'
         );
     }
 

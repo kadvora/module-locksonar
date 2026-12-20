@@ -488,11 +488,13 @@ final class ChannelsTest extends TestCase
         $expectedSignature = 'sha256=' . hash_hmac('sha256', $captured['jsonBody'], $hmacSecret);
         self::assertSame($expectedSignature, $captured['headers']['X-LockSonar-Signature']);
         self::assertSame('security_alert', $captured['headers']['X-LockSonar-Event']);
-        self::assertSame('1.0', $captured['headers']['X-LockSonar-Schema-Version']);
+        self::assertSame('2.0', $captured['headers']['X-LockSonar-Schema-Version']);
 
         $decoded = json_decode($captured['jsonBody'], true, 512, JSON_THROW_ON_ERROR);
         self::assertSame('Store Gamma', $decoded['store_context']['store_label']);
-        self::assertSame('shop.gamma.example', $decoded['store_context']['base_url_host']);
+        self::assertSame(['store_label' => 'Store Gamma'], $decoded['store_context']);
+        self::assertArrayNotHasKey('active_findings', $decoded);
+        self::assertArrayNotHasKey('posture_alerts', $decoded);
         self::assertSame('executive', $decoded['recipient_profile']);
 
         // Webhook error redacts secret URL path/query and supports encrypted endpoint_url
@@ -604,7 +606,7 @@ final class ChannelsTest extends TestCase
         self::assertNotEmpty($decoded['rendered_message']);
     }
 
-    public function testNotificationPoolIsolatesChannelFailuresAndRecordsStateOnlyOnSuccess(): void
+    public function testNotificationPoolRetriesOnlyUnacknowledgedChannel(): void
     {
         $storage = $this->createInMemoryStorage();
         $config = $this->createConfigProvider([
@@ -659,9 +661,10 @@ final class ChannelsTest extends TestCase
         self::assertTrue($results['email']->isSuccess());
         self::assertTrue($results['webhook']->isSuccess());
 
-        // Deduplication state was persisted because email & webhook succeeded -> second call dispatches nothing
+        // The two acknowledged channels keep their original receipts.
         $secondResults = $pool->dispatchSnapshot($snapshot, $now->modify('+1 hour'));
-        self::assertSame([], $secondResults);
+        self::assertSame(['telegram'], array_keys($secondResults));
+        self::assertFalse($secondResults['telegram']->isSuccess());
 
         // Unknown channel test returns graceful failure
         $unknownTest = $pool->sendTestAlert('carrier_pigeon');
@@ -691,10 +694,11 @@ final class ChannelsTest extends TestCase
 
         $first = $pool->dispatchSnapshot($snapshot, $now);
         self::assertFalse($first['webhook']->isSuccess());
-        self::assertSame([], $storage->getAlertState());
-
-        // Because delivery failed completely, the next scan retries instead of silencing the alert
-        $retry = $pool->dispatchSnapshot($snapshot, $now->modify('+5 minutes'));
+        $receipt = $storage->getAlertState()['delivery_events']['security_alert']['channels']['webhook'];
+        self::assertSame(1, $receipt['attempts']);
+        self::assertArrayNotHasKey('acknowledged_at', $receipt);
+        self::assertSame([], $pool->dispatchSnapshot($snapshot, $now->modify('+5 minutes')));
+        $retry = $pool->dispatchSnapshot($snapshot, $now->modify('+1 hour'));
         self::assertArrayHasKey('webhook', $retry);
     }
 

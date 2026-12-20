@@ -5,6 +5,10 @@ namespace Kadvora\LockSonar\Api;
 
 use Kadvora\LockSonar\Api\Data\ScanSnapshot;
 
+/**
+ * Missing flags use the documented defaults. Storage and codec failures throw
+ * \Kadvora\LockSonar\Model\Feed\StateStorageException, including failed writes.
+ */
 interface StateStorageInterface
 {
     public const FLAG_LAST_SNAPSHOT = 'locksonar_last_snapshot';
@@ -22,11 +26,12 @@ interface StateStorageInterface
     public function saveLastSequence(int $sequence, bool $allowReset = false): void;
 
     /**
-     * @return array<string, string> Map of finding ID => ISO-8601 first exposed timestamp
+     * @return array<string, string> First local observation by ID (domain:ID for collisions and IDs containing a colon)
      */
     public function getExposureWindows(): array;
 
     /**
+     * @deprecated Only for legacy storage before the first snapshot. Save observations with the assessment.
      * @param array<string, string> $windows
      */
     public function saveExposureWindows(array $windows): void;

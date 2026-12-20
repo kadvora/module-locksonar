@@ -141,7 +141,13 @@ define(['jquery'], function ($) {
         }
 
         function formatScanSummaryDetail(response) {
+            if (response.failed_attempt_at) {
+                return response.retained_status ? 'Showing the previous assessment.' : 'No assessment available.';
+            }
             var parts = [];
+            if (response.coverage && response.coverage.status === 'partial') {
+                parts.push('Partial coverage');
+            }
             var active = typeof response.active_exposures === 'number' ? response.active_exposures : null;
             var mitigated = typeof response.mitigated_count === 'number' ? response.mitigated_count : null;
             if (active !== null) {
@@ -150,7 +156,7 @@ define(['jquery'], function ($) {
             if (mitigated !== null && mitigated > 0) {
                 parts.push(mitigated + ' mitigated');
             }
-            if (typeof response.posture_pass === 'number' && typeof response.posture_total === 'number') {
+            if (typeof response.posture_pass === 'number' && response.posture_total > 0) {
                 parts.push(response.posture_pass + '/' + response.posture_total + ' PCI-DSS passed');
             }
             if (response.signature_valid === true) {
@@ -161,11 +167,37 @@ define(['jquery'], function ($) {
 
         function setScanButtonState($button, isBusy, labelText) {
             var $label = $button.find('[data-role="ls-btn-label"]');
-            $button.prop('disabled', isBusy).toggleClass('is-loading', isBusy);
+            $button.attr('aria-disabled', String(isBusy)).toggleClass('is-loading', isBusy);
             if ($label.length) {
                 $label.text(labelText);
             } else {
                 $button.text(labelText);
+            }
+        }
+
+        // The user may have moved on while the request was in flight.
+        function restoreControlFocus(previous) {
+            var row = previous.closest('[data-advisory-id]');
+            var current = $contentWrap.find('button, input, summary, a').get().find(function (node) {
+                if (node.tagName !== previous.tagName || node.closest('[hidden]')) {
+                    return false;
+                }
+                var candidate = node.closest('[data-advisory-id]');
+                if (row && (!candidate || candidate.dataset.advisoryId !== row.dataset.advisoryId)) {
+                    return false;
+                }
+                return node.dataset.role === previous.dataset.role &&
+                    node.dataset.filter === previous.dataset.filter &&
+                    node.dataset.sortKey === previous.dataset.sortKey &&
+                    node.href === previous.href;
+            });
+            if (current) {
+                current.focus();
+                if (current.dataset.role === 'ls-search') {
+                    current.setSelectionRange(previous.selectionStart, previous.selectionEnd);
+                }
+            } else {
+                $contentWrap.find('[data-role="ls-run-scan"]').trigger('focus');
             }
         }
 
@@ -386,19 +418,20 @@ define(['jquery'], function ($) {
 
         $root.on('click', '[data-role="ls-run-scan"]', function () {
             var $button = $(this);
-            if ($button.prop('disabled')) {
+            if ($button.attr('aria-disabled') === 'true') {
                 return;
             }
 
             var $label = $button.find('[data-role="ls-btn-label"]');
             var originalLabel = $label.length ? $label.text() : $button.text();
-            var openDetailIds = collectOpenDetailIds();
+            var $progress = $root.find('[data-role="ls-progress"]');
 
             if ($toast.hasClass('is-visible')) {
                 dismissToast();
             }
 
-            setScanButtonState($button, true, 'Scanning…');
+            setScanButtonState($button, true, $progress.attr('data-label'));
+            $progress.text($button.text());
             $contentWrap.addClass('is-scanning').attr('aria-busy', 'true');
 
             $.ajax({
@@ -409,11 +442,16 @@ define(['jquery'], function ($) {
                     form_key: window.FORM_KEY || ''
                 }
             }).done(function (response) {
+                $progress.text('');
                 $contentWrap.removeClass('is-scanning').attr('aria-busy', 'false');
 
                 if (response && response.success) {
                     if (typeof response.dashboard_html === 'string' && response.dashboard_html !== '') {
                         var parsedNodes = $.parseHTML(response.dashboard_html, document, false);
+                        var openDetailIds = collectOpenDetailIds();
+                        var comparisonOpen = $root.find('[data-role="ls-comparison"][open]').length > 0;
+                        var active = document.activeElement;
+                        var restoreFocus = $contentWrap[0].contains(active);
                         $contentWrap.empty();
                         if (parsedNodes && parsedNodes.length) {
                             $contentWrap.append(parsedNodes);
@@ -431,6 +469,12 @@ define(['jquery'], function ($) {
                             updateSearchClearButton();
                         }
                         restoreOpenDetails(openDetailIds);
+                        if (comparisonOpen) {
+                            $root.find('[data-role="ls-comparison"]').attr('open', 'open');
+                        }
+                        if (restoreFocus) {
+                            restoreControlFocus(active);
+                        }
                     } else {
                         setScanButtonState($button, false, originalLabel);
                     }
@@ -442,9 +486,9 @@ define(['jquery'], function ($) {
                     pulseRefreshedCards();
 
                     var summaryDetail = formatScanSummaryDetail(response);
-                    var tone = (response.active_exposures > 0) ? 'warn' : 'pass';
+                    var tone = response.overall_status === 'PROTECTED' ? 'pass' : 'warn';
                     showToast(
-                        'Security scan completed',
+                        response.message || 'Security scan completed',
                         summaryDetail || 'Snapshot updated with the latest passive assessment.',
                         tone,
                         6500
@@ -458,6 +502,7 @@ define(['jquery'], function ($) {
                 showToast('Scan failed', errorMsg, 'fail', 7000);
                 setScanButtonState($button, false, originalLabel);
             }).fail(function (jqXHR) {
+                $progress.text('');
                 $contentWrap.removeClass('is-scanning').attr('aria-busy', 'false');
                 var msg = 'The request could not be completed (HTTP ' + (jqXHR.status || 'network error') + ').';
                 if (jqXHR.responseJSON && jqXHR.responseJSON.message) {
@@ -497,10 +542,12 @@ define(['jquery'], function ($) {
                     );
                     $button.prop('disabled', false).text(originalLabel);
                 });
-            }).fail(function () {
+            }).fail(function (request) {
                 showToast(
                     'Export unavailable',
-                    'Run a security scan first to generate a fresh snapshot.',
+                    request.status === 404
+                        ? 'Run a security scan first to generate a fresh snapshot.'
+                        : 'Unable to retrieve the report. Reload the page or check the LockSonar log.',
                     'fail',
                     6000
                 );
@@ -563,7 +610,7 @@ define(['jquery'], function ($) {
         $root.on('click', '[data-role="ls-reset-filters"]', function () {
             currentFilter = 'all';
             currentSearchQuery = '';
-            $root.find('[data-role="ls-search"]').val('');
+            $root.find('[data-role="ls-search"]').val('').trigger('focus');
             applyFilters();
         });
     };

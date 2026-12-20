@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace Kadvora\LockSonar\Model\Detector;
 
 use Kadvora\LockSonar\Api\Data\Finding;
-use Kadvora\LockSonar\Api\StateStorageInterface;
+use Kadvora\LockSonar\Api\Data\ScanSnapshot;
 
 class ExposureWindowTracker
 {
@@ -15,71 +15,75 @@ class ExposureWindowTracker
         'Verify integrity of static assets, layout updates, and CMS blocks/templates for unauthorized scripts.',
     ];
 
-    public function __construct(
-        private readonly StateStorageInterface $stateStorage
-    ) {
-    }
-
     /**
-     * Tracks first exposure timestamps for actively exploited findings, computes exposure_days,
-     * and attaches post-patch hygiene checklists.
-     *
+     * Project from the last committed assessment. The caller saves the result once.
      * @param list<Finding> $findings
-     * @return list<Finding>
+     * @param list<string> $uncertainDomains
+     * @param array<string,string> $unmeasured Observation key to original evidence digest, empty if unknown.
+     * @return array{list<Finding>,array<string,array{domain:string,first:?string,last?:string,id:string,basis?:string}>}
      */
-    public function track(array $findings, ?\DateTimeImmutable $now = null): array
-    {
-        $currentTime = ($now ?? new \DateTimeImmutable('now', new \DateTimeZone('UTC')))
-            ->setTimezone(new \DateTimeZone('UTC'));
-        $nowIso = $currentTime->format(\DateTimeInterface::ATOM);
-
-        $existingWindows = $this->stateStorage->getExposureWindows();
-        $updatedWindows = [];
+    public function track(
+        array $findings,
+        \DateTimeImmutable $now,
+        ?ScanSnapshot $previous = null,
+        array $uncertainDomains = [],
+        array $unmeasured = []
+    ): array {
+        $currentTime = $now->setTimezone(new \DateTimeZone('UTC'));
+        $pending = $previous?->getUnobserved() ?? [];
+        $prior = [];
+        foreach ($previous?->getFindings() ?? [] as $old) {
+            $prior[$old->getObservationKey()] = $old;
+        }
         $trackedFindings = [];
 
         foreach ($findings as $finding) {
+            $key = $finding->getObservationKey();
+            $old = $prior[$key] ?? null;
+            $missing = $pending[$key] ?? null;
+            unset($pending[$key], $prior[$key]);
             $isActivelyExposed = $finding->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE
                 && $finding->isActivelyExploited();
 
-            if (!$isActivelyExposed) {
-                $trackedFindings[] = $finding;
-                continue;
+            $referenceTime = $this->parseDate($missing['first'] ?? $old?->getFirstExposedAt());
+            $interrupted = $missing !== null || $old?->hasObservationGap()
+                || $previous?->getFailedAttemptAt() !== null
+                || ($old !== null && (isset($unmeasured[$key]) || $old->getStatus() !== $finding->getStatus()));
+            if ($referenceTime === null || $referenceTime > $currentTime) {
+                $referenceTime = $currentTime;
+                $interrupted = $missing !== null || $old !== null;
             }
-
-            $id = $finding->getId();
-            $firstExposedAt = $existingWindows[$id] ?? null;
-
-            if ($firstExposedAt === null) {
-                $feedReference = $this->parseDate($finding->getActivelyExploitedSince());
-                if ($feedReference !== null && $feedReference->getTimestamp() <= $currentTime->getTimestamp()) {
-                    $firstExposedAt = $feedReference->format(\DateTimeInterface::ATOM);
-                } else {
-                    $firstExposedAt = $nowIso;
-                }
-            }
-
-            $updatedWindows[$id] = $firstExposedAt;
-
-            $referenceTime = $this->parseDate($firstExposedAt) ?? $currentTime;
-            $exposureDays = max(0, (int) floor(($currentTime->getTimestamp() - $referenceTime->getTimestamp()) / 86400));
+            $firstExposedAt = $referenceTime->format(\DateTimeInterface::ATOM);
+            $exposureDays = $interrupted ? null : max(0, (int) floor(($currentTime->getTimestamp() - $referenceTime->getTimestamp()) / 86400));
 
             $hygieneSteps = $finding->getPostPatchHygieneSteps();
-            $hygieneRequired = $finding->isPostPatchHygieneRequired() || $exposureDays >= 0;
-            if ($hygieneSteps === []) {
+            if ($isActivelyExposed && $hygieneSteps === []) {
                 $hygieneSteps = self::DEFAULT_HYGIENE_STEPS;
             }
 
             $trackedFindings[] = $finding->withExposureWindow(
                 $firstExposedAt,
                 $exposureDays,
-                $hygieneRequired,
+                $isActivelyExposed || $finding->isPostPatchHygieneRequired(),
                 $hygieneSteps
             );
         }
 
-        $this->stateStorage->saveExposureWindows($updatedWindows);
-
-        return $trackedFindings;
+        foreach ($prior as $key => $old) {
+            $pending[$key] = [
+                'id' => $old->getId(),
+                'domain' => $old->getObservationDomain(),
+                'basis' => $unmeasured[$key] ?? '',
+                'first' => $old->getFirstExposedAt(),
+                'last' => $previous->getScannedAt(),
+            ];
+        }
+        foreach ($pending as $key => $entry) {
+            if (!isset($unmeasured[$key]) && !in_array($entry['domain'], $uncertainDomains, true)) {
+                unset($pending[$key]);
+            }
+        }
+        return [$trackedFindings, $pending];
     }
 
     private function parseDate(?string $value): ?\DateTimeImmutable

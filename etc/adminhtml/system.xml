@@ -10,9 +10,9 @@
             <group id="general" translate="label" type="text" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
                 <label>General Vigilance</label>
                 <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
-                    <label>Enable Passive Vigilance</label>
+                    <label>Enable Scheduled Scans</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment>Disabled by default (opt-in). Enables scheduled read-only security scanning via Magento Cron. Does not modify storefront, checkout, or source files.</comment>
+                    <comment>Leave this off to run scans manually. Scheduled scans require Magento cron. Configure alert channels separately.</comment>
                 </field>
                 <field id="store_label" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Store / Environment Label</label>
@@ -99,7 +99,7 @@
                 <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Enable Email Alerts</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment>Send alert digests via Magento mail transport or an independent standalone email channel.</comment>
+                    <comment>Email sends the configured sender and recipient addresses with each alert. Both profiles include the store label and URL, event, assessment time, security status and risk counts. Executive summarizes risk and locally observed duration. Technical adds platform and feed details, advisory and CVE identifiers, components, remediation, mitigations and posture checks.</comment>
                 </field>
                 <field id="recipient_profile" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Recipient Profile</label>
@@ -191,7 +191,7 @@
                 <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Enable Telegram Alerts</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment>Deliver instant security alerts directly to a Telegram Bot chat or operations group.</comment>
+                    <comment>Telegram receives the destination chat ID and alert. Both profiles include the store label and URL, event, security status and risk counts. Technical adds platform and PHP versions, priority advisory and CVE identifiers, affected components, mitigations and posture check codes and summaries. Executive includes aggregate risk and priority guidance.</comment>
                 </field>
                 <field id="recipient_profile" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Recipient Profile</label>
@@ -231,7 +231,7 @@
                 <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Enable Webhook Alerts</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment>Push signed JSON alert events to Slack, Microsoft Teams, n8n, PagerDuty, or SIEM endpoints.</comment>
+                    <comment>Both profiles send the event type, schema version, timestamp, profile, store label, overall status and counts of critical, important, disabled-module mitigated findings and failed posture checks. Executive sends these fields only. Technical adds the store host, platform and PHP versions, finding and CVE identifiers, severity, exploitation and remediation status, priority, locally observed exposure days and posture check codes, statuses and summaries. A signature header is sent when configured.</comment>
                 </field>
                 <field id="recipient_profile" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Recipient Profile</label>
@@ -272,7 +272,7 @@
                 <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Enable Cloud Relay Alerts</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment>Forward alerts through a LockSonar Cloud Relay bridge for managed WhatsApp / SMS escalation.</comment>
+                    <comment>Both profiles send the webhook summary fields, a rendered message, store identifier, routing hint and any configured destination phone. Executive includes the store label, event, timestamp, risk counts, locally observed duration and priority guidance. Technical adds the store host and URL, platform and feed details, advisory and CVE identifiers, affected components, remediation, mitigations and posture check details. The relay receives the API key as an authorization header.</comment>
                 </field>
                 <field id="recipient_profile" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Recipient Profile</label>

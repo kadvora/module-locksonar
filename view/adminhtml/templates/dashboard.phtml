@@ -33,16 +33,17 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
             </svg>
             <div class="ls-topbar-title">
                 <div class="ls-brand-row">
-                    <span class="ls-eyebrow"><?= $escaper->escapeHtml(__('Passive Security Posture Overview')) ?></span>
-                    <span class="ls-chip ls-chip-readonly">PASSIVE READ-ONLY</span>
+                    <span class="ls-eyebrow"><?= $escaper->escapeHtml(__('LockSonar')) ?></span>
+                    <span class="ls-chip ls-chip-readonly"><?= $escaper->escapeHtml(__('Read-only')) ?></span>
                     <span class="ls-chip ls-chip-neutral"><?= $escaper->escapeHtml($storeLabel) ?></span>
                 </div>
                 <p class="ls-topbar-sub" data-role="ls-last-snapshot">
-                    <?php if ($snapshot !== null): ?>
-                        <?= $escaper->escapeHtml(__('Last snapshot: %1', $viewModel->formatUtcDateTime($snapshot->getScannedAt()))) ?>
-                    <?php else: ?>
-                        <?= $escaper->escapeHtml(__('No scan snapshot recorded yet. Run a passive scan or wait for the scheduled cron job.')) ?>
-                    <?php endif; ?>
+                    <?= $escaper->escapeHtml($viewModel->getSnapshotLabel($snapshot)) ?>
+                </p>
+                <p class="ls-topbar-sub">
+                    <?= $escaper->escapeHtml($viewModel->isScheduleEnabled()
+                        ? __('Scheduled scans enabled · Requires Magento cron')
+                        : __('Scheduled scans off · Manual scans only')) ?>
                 </p>
             </div>
         </div>
@@ -71,6 +72,8 @@ $mageInit = '{"Kadvora_LockSonar/js/dashboard": ' . $viewModel->getFrontendConfi
         </div>
     </div>
 
+    <div class="ls-sr-only" data-role="ls-progress" role="status"
+         data-label="<?= $escaper->escapeHtmlAttr(__('Scanning…')) ?>"></div>
     <div class="ls-dashboard-content" data-role="ls-dashboard-content" aria-busy="false">
         <?= $block->getChildHtml('dashboard_content') ?>
     </div>

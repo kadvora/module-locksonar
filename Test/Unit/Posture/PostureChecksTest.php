@@ -48,6 +48,27 @@ final class PostureChecksTest extends TestCase
         @rmdir($this->tempRoot);
     }
 
+    public function testUnavailableCheckDoesNotDropOtherMeasurements(): void
+    {
+        $check = $this->createStub(\Kadvora\LockSonar\Api\PostureCheckInterface::class);
+        $check->method('getCheckId')->willReturn('deploy_mode');
+        $check->method('execute')->willThrowException(new \RuntimeException('private diagnostic'));
+        $resource = $this->createStub(ResourceConnection::class);
+        $resource->method('getConnection')->willThrowException(new \RuntimeException('offline'));
+        $metadata = new PrivilegedAccountsMetadataCheck(
+            $resource,
+            $this->createStub(StateStorageInterface::class),
+            new NullLogger()
+        );
+        $results = (new PostureAuditorPool([$check, $metadata]))->runAll();
+        self::assertCount(2, $results);
+        foreach ($results as $result) {
+            self::assertSame('WARN', $result->getStatus());
+            self::assertFalse($result->getMetadata()['measured']);
+            self::assertStringNotContainsString('private diagnostic', $result->getSummary());
+        }
+    }
+
     public function testDeployModeCheckPassAndFail(): void
     {
         $prodState = $this->createStub(State::class);

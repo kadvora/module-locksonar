@@ -26,10 +26,14 @@ class EnvironmentFingerprinter
     ) {
     }
 
-    public function detect(?string $projectRoot = null, ?string $phpVersion = null): EnvironmentProfile
-    {
+    public function detect(
+        ?string $projectRoot = null,
+        ?string $phpVersion = null,
+        ?ComposerInventory $inventory = null
+    ): EnvironmentProfile {
         $root = $projectRoot ?? $this->directoryList->getRoot();
-        $packages = $this->readComposerLockPackages($root);
+        $inventory = ComposerInventory::forRoot($root, $inventory);
+        $packages = $inventory->platformPackages ?? $this->readComposerJsonFallback($root);
 
         $distribution = EnvironmentProfile::DIST_UNKNOWN;
         $baseVersion = '';
@@ -55,6 +59,11 @@ class EnvironmentFingerprinter
         }
 
         $baseVersion = ltrim($baseVersion, 'vV');
+        $distributionVersion = $baseVersion;
+        // A Mage-OS product version is not evidence of its upstream base.
+        if ($distribution === EnvironmentProfile::DIST_MAGE_OS) {
+            $baseVersion = '';
+        }
         $branch = $this->extractBranch($baseVersion);
 
         $extraPackages = [];
@@ -87,53 +96,10 @@ class EnvironmentFingerprinter
             $branch,
             $phpVersion ?? PHP_VERSION,
             $extraPackages,
-            $patchTools
+            $patchTools,
+            $inventory->complete,
+            $distributionVersion
         );
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    private function readComposerLockPackages(string $root): array
-    {
-        $lockPath = rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'composer.lock';
-        if (!is_file($lockPath) || !is_readable($lockPath)) {
-            return $this->readComposerJsonFallback($root);
-        }
-
-        $raw = file_get_contents($lockPath);
-        if ($raw === false) {
-            return [];
-        }
-
-        try {
-            $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return [];
-        }
-
-        if (!is_array($decoded)) {
-            return [];
-        }
-
-        $packages = [];
-        foreach (['packages', 'packages-dev'] as $section) {
-            if (!is_array($decoded[$section] ?? null)) {
-                continue;
-            }
-            foreach ($decoded[$section] as $package) {
-                if (!is_array($package)) {
-                    continue;
-                }
-                $name = isset($package['name']) && is_string($package['name']) ? strtolower($package['name']) : '';
-                $version = isset($package['version']) && is_string($package['version']) ? $package['version'] : '';
-                if ($name !== '' && $version !== '') {
-                    $packages[$name] = $version;
-                }
-            }
-        }
-
-        return $packages;
     }
 
     /**
@@ -173,10 +139,10 @@ class EnvironmentFingerprinter
 
     private function extractBranch(string $version): string
     {
-        if (preg_match('/^(\d+\.\d+\.\d+)/', $version, $matches) === 1) {
+        if (preg_match('/^(\d+\.\d+\.\d+)(?:-p\d+)?$/i', $version, $matches) === 1) {
             return $matches[1];
         }
 
-        return $version;
+        return '';
     }
 }

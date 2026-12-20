@@ -56,20 +56,21 @@ class CloudRelayChannel implements NotificationChannelInterface
 
     public function send(ScanSnapshot $snapshot, string $eventType, string $recipientProfile): DeliveryResult
     {
-        $storeLabel = $this->configProvider->getStoreLabel();
+        $technical = strtolower(trim($recipientProfile)) !== MessageFormatter::PROFILE_EXECUTIVE;
+        $storeLabel = $this->configProvider->getStoreLabel($technical);
         $basePayload = $this->messageFormatter->buildWebhookPayload(
             $snapshot,
             $eventType,
             $recipientProfile,
             $storeLabel,
-            $this->configProvider->getBaseUrlHost()
+            $technical ? $this->configProvider->getBaseUrlHost() : ''
         );
         $renderedMessage = $this->messageFormatter->formatPlainText(
             $snapshot,
             $eventType,
             $recipientProfile,
             $storeLabel,
-            $this->configProvider->getStoreBaseUrl()
+            $technical ? $this->configProvider->getStoreBaseUrl() : ''
         );
 
         return $this->dispatchRelayPayload($basePayload, $renderedMessage, $eventType);
@@ -77,13 +78,15 @@ class CloudRelayChannel implements NotificationChannelInterface
 
     public function sendTest(): DeliveryResult
     {
-        $storeLabel = $this->configProvider->getStoreLabel();
-        $baseUrlHost = $this->configProvider->getBaseUrlHost();
+        $profile = $this->getRecipientProfile();
+        $technical = $profile !== MessageFormatter::PROFILE_EXECUTIVE;
+        $storeLabel = $this->configProvider->getStoreLabel($technical);
+        $baseUrlHost = $technical ? $this->configProvider->getBaseUrlHost() : '';
 
         $basePayload = $this->messageFormatter->buildTestWebhookPayload(
             $storeLabel,
             $baseUrlHost,
-            $this->getRecipientProfile()
+            $profile
         );
         $renderedMessage = $this->messageFormatter->formatTestPlainText(self::CODE, $storeLabel, $baseUrlHost);
 
@@ -153,7 +156,7 @@ class CloudRelayChannel implements NotificationChannelInterface
             'Authorization' => 'Bearer ' . $apiKey,
             'X-LockSonar-Store-Id' => $storeIdentifier,
             'X-LockSonar-Event' => $eventType,
-            'X-LockSonar-Schema-Version' => MessageFormatter::SCHEMA_VERSION,
+            'X-LockSonar-Schema-Version' => (string) $payload['schema_version'],
             'X-LockSonar-Signature' => 'sha256=' . hash_hmac('sha256', $jsonBody, $apiKey),
         ];
 

@@ -137,6 +137,87 @@ final class AlertDeduplicatorTest extends TestCase
         self::assertSame(AlertDeduplicator::EVENT_SECURITY_ALERT, $deduplicator->determineEvent($snapshot2, $t1));
     }
 
+    public function testPartialSubsetPausesReceiptsButNewEvidenceStillAlerts(): void
+    {
+        $storage = $this->createInMemoryStorage();
+        $dedup = new AlertDeduplicator($storage, $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_MIN_SEVERITY => 'CRITICAL',
+            NotifierConfigProvider::XML_PATH_HEARTBEAT_ENABLED => '0',
+        ]));
+        $now = new \DateTimeImmutable('2026-01-01T10:00:00Z');
+        $active = fn (string $id) => $this->makeFinding($id, 'CRITICAL', Finding::STATUS_ACTIVE_EXPOSURE, true);
+        $full = $this->makeSnapshot([$active('A'), $active('B')], []);
+        $partial = fn (array $rows) => new ScanSnapshot(
+            $full->getScannedAt(), ScanSnapshot::STATUS_CRITICAL_EXPOSURE,
+            $full->getEnvironment(), $full->getFeed(), $rows, [],
+            coverageIssues: ['Unknown branch'],
+            unobserved: ['A' => ['domain' => 'core', 'first' => null]]
+        );
+        $plan = ['email' => 'security_alert'];
+        self::assertSame($plan, $dedup->planDeliveries($full, ['email'], $now));
+        $dedup->beginAttempt('security_alert', 'email', $now);
+        $later = $now->modify('+2 hours');
+        self::assertSame([], $dedup->planDeliveries($partial([$active('B')]), ['email'], $later));
+        self::assertSame($plan, $dedup->planDeliveries($partial([$active('B'), $active('C')]), ['email'], $later));
+    }
+
+    public function testCoincidentIdsCannotSwapDomainsOrEscalation(): void
+    {
+        $dedup = new AlertDeduplicator($this->createInMemoryStorage(), $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_MIN_SEVERITY => 'CRITICAL',
+        ]));
+        $core = $this->makeFinding('A', 'CRITICAL', Finding::STATUS_ACTIVE_EXPOSURE, true);
+        $extension = Finding::fromArray(['target_type' => 'third_party'] + $core->toArray());
+        self::assertNotSame($dedup->computeStateHash($this->makeSnapshot([$core], [])),
+            $dedup->computeStateHash($this->makeSnapshot([$extension], [])));
+        $initial = Finding::fromArray(['actively_exploited' => false] + $extension->toArray());
+        $dedup->recordEvent($this->makeSnapshot([$initial, $core], []), 'security_alert', new \DateTimeImmutable());
+        self::assertTrue($dedup->hasEscalatedToActivelyExploited($this->makeSnapshot([$core, $extension], [])));
+    }
+
+    public function testLegacyReceiptKeepsAcknowledgementAndRetryWindow(): void
+    {
+        $this->assertLegacyReceipt(false);
+    }
+
+    public function testLegacyReceiptForTheSamePairSurvivesAChangeOfKeyFormat(): void
+    {
+        $this->assertLegacyReceipt(true);
+    }
+
+    private function assertLegacyReceipt(bool $pair): void
+    {
+        $storage = $this->createInMemoryStorage();
+        $dedup = new AlertDeduplicator($storage, $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_MIN_SEVERITY => 'CRITICAL',
+            NotifierConfigProvider::XML_PATH_HEARTBEAT_ENABLED => '0',
+        ]));
+        $now = new \DateTimeImmutable('2026-01-01T10:00:00Z');
+        $finding = $this->makeFinding('A', 'CRITICAL', Finding::STATUS_ACTIVE_EXPOSURE, true);
+        $extension = Finding::fromArray(['target_type' => 'third_party'] + $finding->toArray());
+        $snapshot = $this->makeSnapshot($pair ? [$finding, $extension] : [$finding], []);
+        $component = ['id' => 'A', 'severity' => 'CRITICAL', 'actively_exploited' => true,
+            'remediation_status' => $finding->getRemediationStatus()];
+        $hash = hash('sha256', json_encode(['findings' => $pair ? [$component, $component] : [$component], 'posture' => []]));
+        $storage->saveAlertState([
+            'last_hash' => $hash, 'seen_exploited_map' => ['A' => true],
+            'component_hashes' => [hash('sha256', json_encode($component))],
+            'delivery_events' => ['security_alert' => [
+                'scheduled_at' => $now->format('c'),
+                'fingerprint' => hash('sha256', json_encode([$hash, ['A']])),
+                'channels' => [
+                    'email' => ['attempts' => 1, 'acknowledged_at' => $now->format('c')],
+                    'telegram' => ['attempts' => 1, 'next_attempt_at' => $now->modify('+1 hour')->format('c')],
+                ],
+            ]],
+        ]);
+        $channels = ['email', 'telegram'];
+        self::assertSame([], $dedup->planDeliveries($snapshot, $channels, $now));
+        self::assertSame(['telegram' => 'security_alert'], $dedup->planDeliveries($snapshot, $channels, $now->modify('+1 hour')));
+        self::assertSame($pair ? ['core:A' => true, 'third_party:A' => true] : ['core:A' => true],
+            $storage->getAlertState()['seen_exploited_map']);
+    }
+
     public function testWeeklyCriticalReminderAfterSevenDays(): void
     {
         $storage = $this->createInMemoryStorage();

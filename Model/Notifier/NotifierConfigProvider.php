@@ -61,7 +61,7 @@ class NotifierConfigProvider
     ) {
     }
 
-    public function getStoreLabel(): string
+    public function getStoreLabel(bool $allowHostFallback = true): string
     {
         $configured = $this->getStringValue(self::XML_PATH_STORE_LABEL);
         if ($configured !== '') {
@@ -75,10 +75,10 @@ class NotifierConfigProvider
                 return $name;
             }
         } catch (\Throwable) {
-            // Fall back to base host below
+            // Fall back to the base host when the transport permits it.
         }
 
-        $host = $this->getBaseUrlHost();
+        $host = $allowHostFallback ? $this->getBaseUrlHost() : '';
         return $host !== '' ? $host : 'Magento Store';
     }
 

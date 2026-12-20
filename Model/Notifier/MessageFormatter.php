@@ -8,9 +8,19 @@ use Kadvora\LockSonar\Api\Data\PostureResult;
 use Kadvora\LockSonar\Api\Data\ScanSnapshot;
 use Kadvora\LockSonar\Api\NotificationChannelInterface;
 
+/**
+ * @phpstan-type WebhookSummary array{
+ *     overall_status: string,
+ *     active_critical_count: int,
+ *     active_important_count: int,
+ *     mitigated_disabled_count: int,
+ *     posture_failures_count: int
+ * }
+ */
 class MessageFormatter
 {
     public const SCHEMA_VERSION = '1.0';
+    public const EXECUTIVE_SCHEMA_VERSION = '2.0';
     public const PROFILE_TECHNICAL = NotificationChannelInterface::PROFILE_TECHNICAL;
     public const PROFILE_EXECUTIVE = NotificationChannelInterface::PROFILE_EXECUTIVE;
 
@@ -48,21 +58,21 @@ class MessageFormatter
             AlertDeduplicator::EVENT_CRON_HEARTBEAT => sprintf(
                 '%sLockSonar Weekly Heartbeat: %s',
                 $prefix,
-                $snapshot->getOverallStatus()
+                $this->getReportStatus($snapshot)
             ),
             DeliveryResult::EVENT_TEST_ALERT => sprintf('%sLockSonar Connectivity Test Alert', $prefix),
             default => $normalizedProfile === self::PROFILE_EXECUTIVE
                 ? sprintf(
                     '%sLockSonar Security Advisory: %s (%d critical, %d important)',
                     $prefix,
-                    $this->humanStatus($snapshot->getOverallStatus()),
+                    $this->humanStatus($this->getReportStatus($snapshot)),
                     $summary['active_critical_count'],
                     $summary['active_important_count']
                 )
                 : sprintf(
                     '%sLockSonar [%s] %d Critical / %d Important / %d Posture Fail',
                     $prefix,
-                    $snapshot->getOverallStatus(),
+                    $this->getReportStatus($snapshot),
                     $summary['active_critical_count'],
                     $summary['active_important_count'],
                     $summary['posture_failures_count']
@@ -125,19 +135,13 @@ class MessageFormatter
      *     recipient_profile: string,
      *     store_context: array{
      *         store_label: string,
-     *         base_url_host: string,
-     *         distribution: string,
-     *         detected_version: string,
-     *         php_version: string
+     *         base_url_host?: string,
+     *         distribution?: string,
+     *         detected_version?: string,
+     *         php_version?: string
      *     },
-     *     summary: array{
-     *         overall_status: string,
-     *         active_critical_count: int,
-     *         active_important_count: int,
-     *         mitigated_disabled_count: int,
-     *         posture_failures_count: int
-     *     },
-     *     active_findings: list<array{
+     *     summary: WebhookSummary,
+     *     active_findings?: list<array{
      *         id: string,
      *         advisory_id: string,
      *         cves: list<string>,
@@ -147,7 +151,7 @@ class MessageFormatter
      *         sequence_order: int,
      *         exposure_days: int|null
      *     }>,
-     *     posture_alerts: list<array{
+     *     posture_alerts?: list<array{
      *         check_code: string,
      *         status: string,
      *         summary: string
@@ -162,8 +166,27 @@ class MessageFormatter
         string $baseUrlHost
     ): array {
         $normalizedProfile = $this->normalizeProfile($profile);
+        $generatedAt = $snapshot->getScannedAt() !== ''
+            ? $snapshot->getScannedAt()
+            : (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format(\DateTimeInterface::ATOM);
+        $payload = $this->buildWebhookEnvelope(
+            $eventType,
+            $generatedAt,
+            $normalizedProfile,
+            $storeLabel,
+            ['overall_status' => $this->getReportStatus($snapshot)] + $this->buildSummaryCounts($snapshot)
+        );
+        if ($normalizedProfile === self::PROFILE_EXECUTIVE) {
+            return $payload;
+        }
+
         $env = $snapshot->getEnvironment();
-        $summary = $this->buildSummaryCounts($snapshot);
+        $payload['store_context'] += [
+            'base_url_host' => $this->sanitizeText($baseUrlHost),
+            'distribution' => $this->sanitizeText($env->getDistribution()),
+            'detected_version' => $this->sanitizeText($env->getDistributionVersion()),
+            'php_version' => $this->sanitizeText($env->getPhpVersion()),
+        ];
 
         $activeFindings = [];
         foreach ($this->getActiveFindings($snapshot) as $finding) {
@@ -188,31 +211,37 @@ class MessageFormatter
             ];
         }
 
-        $generatedAt = $snapshot->getScannedAt() !== ''
-            ? $snapshot->getScannedAt()
-            : (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format(\DateTimeInterface::ATOM);
+        $payload['active_findings'] = $activeFindings;
+        $payload['posture_alerts'] = $postureAlerts;
+        return $payload;
+    }
 
+    /**
+     * @param WebhookSummary $summary
+     * @return array{
+     *     event_type: string,
+     *     schema_version: string,
+     *     generated_at: string,
+     *     recipient_profile: string,
+     *     store_context: array{store_label: string},
+     *     summary: WebhookSummary
+     * }
+     */
+    private function buildWebhookEnvelope(
+        string $eventType,
+        string $generatedAt,
+        string $profile,
+        string $storeLabel,
+        array $summary
+    ): array {
         return [
             'event_type' => $this->sanitizeText($eventType),
-            'schema_version' => self::SCHEMA_VERSION,
+            'schema_version' => $profile === self::PROFILE_EXECUTIVE
+                ? self::EXECUTIVE_SCHEMA_VERSION : self::SCHEMA_VERSION,
             'generated_at' => $generatedAt,
-            'recipient_profile' => $normalizedProfile,
-            'store_context' => [
-                'store_label' => $this->sanitizeText($storeLabel),
-                'base_url_host' => $this->sanitizeText($baseUrlHost),
-                'distribution' => $this->sanitizeText($env->getDistribution()),
-                'detected_version' => $this->sanitizeText($env->getBaseVersion()),
-                'php_version' => $this->sanitizeText($env->getPhpVersion()),
-            ],
-            'summary' => [
-                'overall_status' => $snapshot->getOverallStatus(),
-                'active_critical_count' => $summary['active_critical_count'],
-                'active_important_count' => $summary['active_important_count'],
-                'mitigated_disabled_count' => $summary['mitigated_disabled_count'],
-                'posture_failures_count' => $summary['posture_failures_count'],
-            ],
-            'active_findings' => $activeFindings,
-            'posture_alerts' => $postureAlerts,
+            'recipient_profile' => $profile,
+            'store_context' => ['store_label' => $this->sanitizeText($storeLabel)],
+            'summary' => $summary,
         ];
     }
 
@@ -222,7 +251,7 @@ class MessageFormatter
         return $this->sanitizeText(implode("\n", [
             'LockSonar Notification Connectivity Test',
             '========================================',
-            'Store: ' . $storeLabel . ' (' . $baseUrlHost . ')',
+            'Store: ' . $storeLabel . ($baseUrlHost !== '' ? ' (' . $baseUrlHost . ')' : ''),
             'Channel: ' . $channelCode,
             'Timestamp (UTC): ' . $now,
             '',
@@ -274,28 +303,25 @@ class MessageFormatter
         string $profile = self::PROFILE_TECHNICAL
     ): array {
         $now = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format(\DateTimeInterface::ATOM);
-        return [
-            'event_type' => DeliveryResult::EVENT_TEST_ALERT,
-            'schema_version' => self::SCHEMA_VERSION,
-            'generated_at' => $now,
-            'recipient_profile' => $this->normalizeProfile($profile),
-            'store_context' => [
-                'store_label' => $this->sanitizeText($storeLabel),
+        $profile = $this->normalizeProfile($profile);
+        $payload = $this->buildWebhookEnvelope(DeliveryResult::EVENT_TEST_ALERT, $now, $profile, $storeLabel, [
+            'overall_status' => ScanSnapshot::STATUS_PROTECTED,
+            'active_critical_count' => 0,
+            'active_important_count' => 0,
+            'mitigated_disabled_count' => 0,
+            'posture_failures_count' => 0,
+        ]);
+        if ($profile === self::PROFILE_TECHNICAL) {
+            $payload['store_context'] += [
                 'base_url_host' => $this->sanitizeText($baseUrlHost),
                 'distribution' => 'unknown',
                 'detected_version' => '',
                 'php_version' => PHP_VERSION,
-            ],
-            'summary' => [
-                'overall_status' => ScanSnapshot::STATUS_PROTECTED,
-                'active_critical_count' => 0,
-                'active_important_count' => 0,
-                'mitigated_disabled_count' => 0,
-                'posture_failures_count' => 0,
-            ],
-            'active_findings' => [],
-            'posture_alerts' => [],
-        ];
+            ];
+            $payload['active_findings'] = [];
+            $payload['posture_alerts'] = [];
+        }
+        return $payload;
     }
 
     /**
@@ -325,6 +351,7 @@ class MessageFormatter
         $summary = $this->buildSummaryCounts($snapshot);
         $activeFindings = $this->getActiveFindings($snapshot);
         $postureAlerts = $this->getPostureAlerts($snapshot);
+        $coverageWarning = $this->getCoverageWarning($snapshot);
 
         $lines = [
             'LockSonar Technical Security Report',
@@ -336,12 +363,12 @@ class MessageFormatter
         }
         $lines = array_merge($lines, [
             'Event: ' . $eventType,
-            'Overall Status: ' . $snapshot->getOverallStatus(),
+            'Overall Status: ' . $this->getReportStatus($snapshot),
             'Scanned At (UTC): ' . $snapshot->getScannedAt(),
             sprintf(
                 'Environment: %s %s (branch %s) | PHP %s',
                 $env->getDistribution(),
-                $env->getBaseVersion() !== '' ? $env->getBaseVersion() : 'unknown',
+                $env->getDistributionVersion() !== '' ? $env->getDistributionVersion() : 'unknown',
                 $env->getBranch() !== '' ? $env->getBranch() : 'unknown',
                 $env->getPhpVersion()
             ),
@@ -360,9 +387,9 @@ class MessageFormatter
             ),
         ]);
 
-        if ($eventType === AlertDeduplicator::EVENT_CRON_HEARTBEAT) {
+        if ($coverageWarning !== null) {
             $lines[] = '';
-            $lines[] = 'Cron Heartbeat: Scheduled LockSonar passive monitoring is active and healthy.';
+            $lines[] = $coverageWarning;
         }
 
         if ($activeFindings !== []) {
@@ -391,10 +418,10 @@ class MessageFormatter
                 $lines[] = '  CVEs: ' . $cves;
                 $lines[] = '  Components: ' . $this->describeComponents($finding);
                 $lines[] = sprintf(
-                    '  Remediation Status: %s | Sequence Order: %d | Exposure Days: %s',
+                    '  Remediation Status: %s | Sequence Order: %d | Exposure Days Observed Locally: %s',
                     $finding->getRemediationStatus(),
                     $finding->getSequenceOrder(),
-                    $finding->getExposureDays() !== null ? (string) $finding->getExposureDays() : '0'
+                    $finding->getExposureDays() !== null ? (string) $finding->getExposureDays() : 'Unknown'
                 );
 
                 if ($finding->getMitigations() !== []) {
@@ -453,6 +480,8 @@ class MessageFormatter
         $activeFindings = $this->getActiveFindings($snapshot);
         $postureAlerts = $this->getPostureAlerts($snapshot);
         $exploitedCount = $this->countActivelyExploited($activeFindings);
+        $coverageWarning = $this->getCoverageWarning($snapshot);
+        $status = $this->getReportStatus($snapshot);
 
         $lines = [
             'LockSonar Executive Security Brief',
@@ -463,7 +492,7 @@ class MessageFormatter
             $lines[] = 'Store: ' . $storeLine;
         }
         $lines = array_merge($lines, [
-            'Status: ' . $this->humanStatus($snapshot->getOverallStatus()),
+            'Status: ' . $this->humanStatus($status),
             'Report Type: ' . $this->humanEventType($eventType),
             'Assessment Date (UTC): ' . $snapshot->getScannedAt(),
             '',
@@ -486,17 +515,12 @@ class MessageFormatter
             ),
         ]);
 
-        if ($eventType === AlertDeduplicator::EVENT_CRON_HEARTBEAT) {
-            $lines[] = '';
-            $lines[] = 'Monitoring Confirmation: Automated security monitoring is operating normally on schedule.';
-        }
-
         if ($exploitedCount > 0) {
             $lines[] = '';
             $lines[] = 'Immediate Urgency: One or more active exposures are being actively exploited in the wild. '
                 . 'This represents an elevated risk of storefront compromise, unauthorized admin access, '
                 . 'or payment data exposure.';
-        } elseif ($summary['active_critical_count'] > 0) {
+        } elseif ($summary['active_critical_count'] > 0 || $status === ScanSnapshot::STATUS_CRITICAL_EXPOSURE) {
             $lines[] = '';
             $lines[] = 'High Priority: Critical security advisories remain unresolved. '
                 . 'Escalate to your engineering or agency partner to prioritize vendor remediation.';
@@ -504,22 +528,29 @@ class MessageFormatter
             $lines[] = '';
             $lines[] = 'Maintenance Advisory: Important security updates or PCI-DSS defensive controls '
                 . 'require review during your next planned maintenance window.';
-        } else {
+        } elseif ($coverageWarning === null) {
             $lines[] = '';
-            $lines[] = 'Posture Healthy: No active security exposures or critical compliance gaps were detected.';
+            $lines[] = $status !== ScanSnapshot::STATUS_PROTECTED
+                ? 'Maintenance Advisory: Review the assessment with your technical team.'
+                : 'Posture Healthy: No active security exposures or critical compliance gaps were detected.';
+        }
+
+        if ($coverageWarning !== null) {
+            $lines[] = '';
+            $lines[] = $coverageWarning;
         }
 
         if ($activeFindings !== []) {
-            $maxExposureDays = 0;
+            $maxExposureDays = null;
             foreach ($activeFindings as $finding) {
-                $days = $finding->getExposureDays() ?? 0;
-                if ($days > $maxExposureDays) {
+                $days = $finding->getExposureDays();
+                if ($days !== null && ($maxExposureDays === null || $days > $maxExposureDays)) {
                     $maxExposureDays = $days;
                 }
             }
             $lines[] = sprintf(
-                'Longest Active Exposure Window: %d day(s).',
-                $maxExposureDays
+                'Longest Locally Observed Active Exposure: %s.',
+                $maxExposureDays !== null ? sprintf('%d day(s)', $maxExposureDays) : 'Unknown'
             );
         }
 
@@ -540,7 +571,8 @@ class MessageFormatter
         $summary = $this->buildSummaryCounts($snapshot);
         $activeFindings = $this->getActiveFindings($snapshot);
         $postureAlerts = $this->getPostureAlerts($snapshot);
-        $statusColor = $this->statusColor($snapshot->getOverallStatus());
+        $status = $this->getReportStatus($snapshot);
+        $coverageWarning = $this->getCoverageWarning($snapshot);
 
         $chunks = [];
         $chunks[] = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:720px;margin:0 auto;color:#111827;">';
@@ -548,7 +580,7 @@ class MessageFormatter
         $chunks[] = '<div style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:#94a3b8;">'
             . 'LockSonar Technical Alert &middot; ' . $this->escapeHtml($eventType) . '</div>';
         $chunks[] = '<h2 style="margin:6px 0 0;font-size:20px;">Status: '
-            . '<span style="color:' . $statusColor . ';">' . $this->escapeHtml($snapshot->getOverallStatus()) . '</span></h2>';
+            . '<span style="color:' . $this->statusColor($status) . ';">' . $this->escapeHtml($status) . '</span></h2>';
         $storeLine = $this->formatPlainStoreIdentity($storeLabel, $storeUrl);
         if ($storeLine !== '') {
             $chunks[] = '<div style="margin-top:6px;font-size:13px;color:#cbd5e1;">'
@@ -559,7 +591,7 @@ class MessageFormatter
         $chunks[] = '<div style="border:1px solid #e5e7eb;border-top:none;padding:20px;border-radius:0 0 8px 8px;">';
         $chunks[] = '<p style="margin:0 0 12px;font-size:13px;color:#374151;">'
             . '<strong>Environment:</strong> ' . $this->escapeHtml($env->getDistribution()) . ' '
-            . $this->escapeHtml($env->getBaseVersion()) . ' (PHP ' . $this->escapeHtml($env->getPhpVersion()) . ')'
+            . $this->escapeHtml($env->getDistributionVersion()) . ' (PHP ' . $this->escapeHtml($env->getPhpVersion()) . ')'
             . ' &middot; <strong>Scanned:</strong> ' . $this->escapeHtml($snapshot->getScannedAt()) . '</p>';
 
         $chunks[] = '<table style="width:100%;border-collapse:collapse;margin-bottom:16px;font-size:13px;"><tr>'
@@ -568,6 +600,10 @@ class MessageFormatter
             . '<td style="padding:8px;border:1px solid #e5e7eb;"><strong>Mitigated:</strong> ' . $summary['mitigated_disabled_count'] . '</td>'
             . '<td style="padding:8px;border:1px solid #e5e7eb;"><strong>Posture Fail:</strong> ' . $summary['posture_failures_count'] . '</td>'
             . '</tr></table>';
+
+        if ($coverageWarning !== null) {
+            $chunks[] = '<p style="margin:0 0 12px;color:#92400e;">' . $this->escapeHtml($coverageWarning) . '</p>';
+        }
 
         if ($activeFindings !== []) {
             $chunks[] = '<h3 style="margin:16px 0 8px;font-size:15px;">Active Exposures</h3>';
@@ -585,7 +621,7 @@ class MessageFormatter
                     . '<strong>CVEs:</strong> ' . $this->escapeHtml($cves)
                     . ' | <strong>Components:</strong> ' . $this->escapeHtml($this->describeComponents($finding))
                     . ' | <strong>Remediation:</strong> ' . $this->escapeHtml($finding->getRemediationStatus())
-                    . ' | <strong>Exposure Days:</strong> ' . (string) ($finding->getExposureDays() ?? 0)
+                    . ' | <strong>Exposure Days Observed Locally:</strong> ' . ($finding->getExposureDays() ?? 'Unknown')
                     . '</div>';
 
                 if ($finding->getMitigations() !== []) {
@@ -638,15 +674,16 @@ class MessageFormatter
         $activeFindings = $this->getActiveFindings($snapshot);
         $postureAlerts = $this->getPostureAlerts($snapshot);
         $exploitedCount = $this->countActivelyExploited($activeFindings);
-        $statusColor = $this->statusColor($snapshot->getOverallStatus());
+        $coverageWarning = $this->getCoverageWarning($snapshot);
+        $status = $this->getReportStatus($snapshot);
 
         $chunks = [];
         $chunks[] = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:640px;margin:0 auto;color:#111827;">';
         $chunks[] = '<div style="background-color:#0f172a;color:#f8fafc;padding:18px 22px;border-radius:8px 8px 0 0;">';
         $chunks[] = '<div style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:#94a3b8;">'
             . 'LockSonar Executive Brief &middot; ' . $this->escapeHtml($this->humanEventType($eventType)) . '</div>';
-        $chunks[] = '<h2 style="margin:6px 0 0;font-size:20px;color:' . $statusColor . ';">'
-            . $this->escapeHtml($this->humanStatus($snapshot->getOverallStatus())) . '</h2>';
+        $chunks[] = '<h2 style="margin:6px 0 0;font-size:20px;color:' . $this->statusColor($status) . ';">'
+            . $this->escapeHtml($this->humanStatus($status)) . '</h2>';
         $storeLine = $this->formatPlainStoreIdentity($storeLabel, $storeUrl);
         if ($storeLine !== '') {
             $chunks[] = '<div style="margin-top:6px;font-size:13px;color:#cbd5e1;">'
@@ -656,7 +693,7 @@ class MessageFormatter
 
         $chunks[] = '<div style="border:1px solid #e5e7eb;border-top:none;padding:20px;border-radius:0 0 8px 8px;">';
         $chunks[] = '<p style="margin:0 0 12px;font-size:14px;">'
-            . 'Automated passive security monitoring completed at <strong>'
+            . 'Assessment Date (UTC): <strong>'
             . $this->escapeHtml($snapshot->getScannedAt()) . '</strong>.</p>';
 
         $chunks[] = '<ul style="margin:0 0 16px;padding-left:20px;font-size:14px;line-height:1.6;">';
@@ -670,12 +707,19 @@ class MessageFormatter
             $chunks[] = '<div style="background-color:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:12px;border-radius:6px;font-size:13px;margin-bottom:14px;">'
                 . '<strong>Immediate Business Risk:</strong> Active exploitation has been observed in the wild. '
                 . 'Engage your engineering leadership immediately to schedule emergency remediation and incident hygiene review.</div>';
-        } elseif ($summary['active_critical_count'] > 0) {
+        } elseif ($summary['active_critical_count'] > 0 || $status === ScanSnapshot::STATUS_CRITICAL_EXPOSURE) {
             $chunks[] = '<div style="background-color:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:12px;border-radius:6px;font-size:13px;margin-bottom:14px;">'
                 . '<strong>Urgent Action Needed:</strong> Critical security vulnerabilities require prioritized scheduling with your technical team.</div>';
-        } else {
+        } elseif ($coverageWarning === null && $status !== ScanSnapshot::STATUS_PROTECTED) {
+            $chunks[] = '<p style="margin:0 0 14px;color:#92400e;">'
+                . '<strong>Maintenance Advisory:</strong> Review the assessment with your technical team.</p>';
+        } elseif ($coverageWarning === null) {
             $chunks[] = '<div style="background-color:#f0fdf4;border:1px solid #bbf7d0;color:#166534;padding:12px;border-radius:6px;font-size:13px;margin-bottom:14px;">'
                 . '<strong>Status Update:</strong> Continue routine maintenance and compliance oversight with your technical team.</div>';
+        }
+
+        if ($coverageWarning !== null) {
+            $chunks[] = '<p style="margin:0 0 14px;color:#92400e;">' . $this->escapeHtml($coverageWarning) . '</p>';
         }
 
         $chunks[] = '<p style="margin:0;font-size:12px;color:#6b7280;">'
@@ -696,18 +740,19 @@ class MessageFormatter
         $postureAlerts = $this->getPostureAlerts($snapshot);
         $exploitedCount = $this->countActivelyExploited($activeFindings);
         $env = $snapshot->getEnvironment();
+        $coverageWarning = $this->getCoverageWarning($snapshot);
 
         $title = '<b>LOCKSONAR ' . $this->escapeHtml(strtoupper($this->humanEventType($eventType))) . '</b>';
         $identityLine = $this->formatTelegramStoreIdentity($storeLabel, $storeUrl);
 
         $distLabel = $this->humanDistribution($env->getDistribution());
-        $stackLabel = trim($distLabel . ' ' . $env->getBaseVersion());
+        $stackLabel = trim($distLabel . ' ' . $env->getDistributionVersion());
         $criticalDetail = $exploitedCount > 0
             ? sprintf('<b>%d</b> (%d exploited)', $summary['active_critical_count'], $exploitedCount)
             : sprintf('<b>%d</b>', $summary['active_critical_count']);
 
         $summaryLines = [
-            '<blockquote><b>Status:</b> ' . $this->escapeHtml($this->humanStatus($snapshot->getOverallStatus())),
+            '<blockquote><b>Status:</b> ' . $this->escapeHtml($this->humanStatus($this->getReportStatus($snapshot))),
             '<b>Stack:</b> <code>' . $this->escapeHtml($this->truncateUtf8($this->sanitizeText($stackLabel), 80))
                 . '</code>  ·  PHP <code>' . $this->escapeHtml($this->truncateUtf8($env->getPhpVersion(), 24)) . '</code>',
             sprintf(
@@ -725,6 +770,9 @@ class MessageFormatter
 
         $header = $identityLine !== '' ? $title . "\n" . $identityLine : $title;
         $output = $header . "\n\n" . implode("\n", $summaryLines);
+        if ($coverageWarning !== null) {
+            $output .= "\n\n" . $this->escapeHtml($coverageWarning);
+        }
 
         if ($activeFindings !== []) {
             $totalFindings = count($activeFindings);
@@ -866,6 +914,8 @@ class MessageFormatter
         $activeFindings = $this->getActiveFindings($snapshot);
         $postureAlerts = $this->getPostureAlerts($snapshot);
         $exploitedCount = $this->countActivelyExploited($activeFindings);
+        $coverageWarning = $this->getCoverageWarning($snapshot);
+        $status = $this->getReportStatus($snapshot);
 
         $identityLine = $this->formatTelegramStoreIdentity($storeLabel, $storeUrl);
 
@@ -881,7 +931,7 @@ class MessageFormatter
         }
         $lines = array_merge($lines, [
             '',
-            '<blockquote><b>Status:</b> ' . $this->escapeHtml($this->humanStatus($snapshot->getOverallStatus())),
+            '<blockquote><b>Status:</b> ' . $this->escapeHtml($this->humanStatus($status)),
             'Report: ' . $this->escapeHtml($this->sanitizeText($this->humanEventType($eventType))),
             $criticalLine,
             sprintf('High / Important: <b>%d</b>  ·  Total Active: <b>%d</b>', $summary['active_important_count'], count($activeFindings)),
@@ -892,13 +942,18 @@ class MessageFormatter
             $lines[] = '';
             $lines[] = '<b>Recommended Action</b>';
             $lines[] = 'Escalate immediately to your engineering partner to coordinate emergency remediation.';
-        } elseif ($summary['active_critical_count'] > 0) {
+        } elseif ($summary['active_critical_count'] > 0 || $status === ScanSnapshot::STATUS_CRITICAL_EXPOSURE) {
             $lines[] = '';
             $lines[] = '<b>Recommended Action</b>';
             $lines[] = 'Prioritize critical remediation with your technical team.';
-        } else {
+        } elseif ($coverageWarning === null) {
             $lines[] = '';
-            $lines[] = 'Automated passive monitoring is active. Review with your technical team during planned maintenance.';
+            $lines[] = 'Review the assessment with your technical team.';
+        }
+
+        if ($coverageWarning !== null) {
+            $lines[] = '';
+            $lines[] = $this->escapeHtml($coverageWarning);
         }
 
         $assembled = '';
@@ -1088,6 +1143,25 @@ class MessageFormatter
             'adobe-commerce' => 'Adobe Commerce',
             'mage-os' => 'Mage-OS',
             default => $distribution,
+        };
+    }
+
+    private function getReportStatus(ScanSnapshot $snapshot): string
+    {
+        $status = $snapshot->getOverallStatus();
+        if ($status === ScanSnapshot::STATUS_PROTECTED && $this->getCoverageWarning($snapshot) !== null) {
+            return ScanSnapshot::STATUS_MAINTENANCE_NEEDED;
+        }
+
+        return $status;
+    }
+
+    private function getCoverageWarning(ScanSnapshot $snapshot): ?string
+    {
+        return match ($snapshot->getCoverage()['status']) {
+            'complete' => null,
+            'partial' => 'Scan coverage is partial. Review the coverage gaps with your technical team.',
+            default => 'Scan coverage is unknown. Review the assessment coverage with your technical team.',
         };
     }
 

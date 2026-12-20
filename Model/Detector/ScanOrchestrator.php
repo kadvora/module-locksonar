@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Kadvora\LockSonar\Model\Detector;
 
 use Kadvora\LockSonar\Api\Data\EnvironmentProfile;
+use Kadvora\LockSonar\Api\Data\FeedMetadata;
 use Kadvora\LockSonar\Api\Data\Finding;
 use Kadvora\LockSonar\Api\Data\PostureResult;
 use Kadvora\LockSonar\Api\Data\ScanSnapshot;
@@ -11,10 +12,11 @@ use Kadvora\LockSonar\Api\FeedClientInterface;
 use Kadvora\LockSonar\Api\NotificationDispatcherInterface;
 use Kadvora\LockSonar\Api\ScanRunnerInterface;
 use Kadvora\LockSonar\Api\StateStorageInterface;
-use Kadvora\LockSonar\Model\Notification\AdminInboxNotifier;
+use Kadvora\LockSonar\Model\Feed\FeedFetchResult;
 use Kadvora\LockSonar\Model\Posture\PostureAuditorPool;
 use Kadvora\LockSonar\Model\Security\SecretRedactor;
 use Magento\Framework\App\Filesystem\DirectoryList;
+use Magento\Framework\Lock\LockManagerInterface;
 use Psr\Log\LoggerInterface;
 
 class ScanOrchestrator implements ScanRunnerInterface
@@ -57,8 +59,8 @@ class ScanOrchestrator implements ScanRunnerInterface
         private readonly PostureAuditorPool $postureAuditorPool,
         private readonly StateStorageInterface $stateStorage,
         private readonly LoggerInterface $logger,
+        private readonly LockManagerInterface $lockManager,
         private readonly ?NotificationDispatcherInterface $notificationDispatcher = null,
-        private readonly ?AdminInboxNotifier $adminInboxNotifier = null,
         ?SecretRedactor $secretRedactor = null
     ) {
         $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
@@ -66,45 +68,145 @@ class ScanOrchestrator implements ScanRunnerInterface
 
     public function run(bool $allowFeedReset = false): ScanSnapshot
     {
+        if (!$this->lockManager->lock('locksonar_scan', 0)) {
+            throw new ScanInProgress('A LockSonar scan is already running.');
+        }
+        try {
+            return $this->runLocked($allowFeedReset);
+        } finally {
+            if (!$this->lockManager->unlock('locksonar_scan')) {
+                $this->logger->warning('[LockSonar] Scan lock release failed.');
+            }
+        }
+    }
+
+    private function runLocked(bool $allowFeedReset): ScanSnapshot
+    {
         $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
         $scannedAt = $now->format(\DateTimeInterface::ATOM);
         $projectRoot = $this->directoryList->getRoot();
-        $errors = [];
-
-        $environment = $this->fingerprinter->detect($projectRoot);
-        $feedResult = $this->feedClient->fetch($allowFeedReset);
+        $inventory = ComposerInventory::forRoot($projectRoot);
+        $environment = $this->fingerprinter->detect($projectRoot, inventory: $inventory);
+        $previousSnapshot = $this->stateStorage->getLastSnapshot();
+        try {
+            $feedResult = $this->feedClient->fetch($allowFeedReset);
+        } catch (\Kadvora\LockSonar\Model\Feed\StateStorageException $failure) {
+            throw $failure;
+        } catch (\Exception) {
+            // Transport diagnostics may contain provider credentials or private URLs.
+            $feedResult = FeedFetchResult::failure(
+                'Unable to retrieve a verified threat feed.',
+                FeedMetadata::fromArray(['fetched_at' => $scannedAt, 'is_stale' => true])
+            );
+        }
         $feedMetadata = $feedResult->getMetadata();
-
-        $findings = [];
-        if ($feedResult->isSuccess() && $feedResult->getPayload() !== null) {
-            $payload = $feedResult->getPayload();
-
-            $patchStatus = $this->patchStatusRunner->run($projectRoot);
-            $fallback = $this->fallbackParser->parse($projectRoot);
-
-            $coreAdvisories = is_array($payload['advisories'] ?? null) ? $payload['advisories'] : [];
-            $findings = array_merge(
-                $findings,
-                $this->evaluateCoreAdvisories($coreAdvisories, $environment, $projectRoot, $patchStatus, $fallback)
+        $payload = $feedResult->getPayload();
+        if (!$feedResult->isSuccess() || $payload === null || !$feedMetadata->isSignatureValid()) {
+            $snapshot = ScanSnapshot::failedAttempt(
+                $scannedAt,
+                $this->secretRedactor->redact($feedResult->getError() ?? 'No verified feed available.'),
+                $environment,
+                $feedMetadata,
+                $previousSnapshot
             );
-
-            $thirdPartyAdvisories = is_array($payload['third_party_advisories'] ?? null)
-                ? $payload['third_party_advisories']
-                : [];
-            $findings = array_merge(
-                $findings,
-                $this->thirdPartyScanner->scan($thirdPartyAdvisories, $projectRoot)
-            );
-        } elseif ($feedResult->getError() !== null) {
-            $errors[] = $feedResult->getError();
+            $this->stateStorage->saveLastSnapshot($snapshot);
+            $this->logger->warning('[LockSonar] Feed unavailable. Assessment skipped.');
+            return $snapshot;
         }
 
-        $findings = $this->exposureWindowTracker->track($findings, $now);
-        $findings = $this->sortFindings($findings);
+        $coreAdvisories = is_array($payload['advisories'] ?? null) ? $payload['advisories'] : [];
+        $patchStatus = $this->patchStatusRunner->run($projectRoot);
+        $environment = $environment->withPatchStatus(match (true) {
+            $patchStatus['available'] => 'consulted',
+            $patchStatus['error'] !== null => 'failed',
+            default => 'no_adapter',
+        });
+        $comparison = new AssessmentComparison();
+        $indeterminateCore = false;
+        [$coreFindings, $matchedRules, $fileRules] = $this->evaluateCoreAdvisories(
+            $coreAdvisories,
+            $environment,
+            $projectRoot,
+            $patchStatus,
+            $this->fallbackParser->parse($projectRoot, $inventory),
+            $indeterminateCore,
+            $comparison
+        );
+        $thirdPartyAdvisories = is_array($payload['third_party_advisories'] ?? null)
+            ? $payload['third_party_advisories']
+            : [];
+        $indeterminatePackage = false;
+        $extensions = $this->thirdPartyScanner->scan(
+            $thirdPartyAdvisories, $projectRoot, indeterminate: $indeterminatePackage, inventory: $inventory,
+            comparison: $comparison
+        );
+        $findings = array_merge($coreFindings, $extensions);
 
         $postureResults = $this->postureAuditorPool->runAll();
-        $overallStatus = $this->calculateOverallStatus($findings, $postureResults, $feedResult->isSuccess(), $feedMetadata->isStale());
+        $issues = [];
+        $uncertainCore = $indeterminateCore;
+        if ($indeterminateCore || $indeterminatePackage) {
+            $issues[] = 'A version or constraint could not be evaluated.';
+        }
+        if ($environment->getPatchStatus() === 'failed') {
+            $uncertainCore = true;
+            $issues[] = 'The patch-status adapter failed.';
+        } elseif ($environment->getPatchStatus() === 'no_adapter'
+            && in_array('magento/quality-patches', $environment->getPatchTools(), true)
+        ) {
+            $uncertainCore = true;
+            $issues[] = 'Quality Patches Tool detected without a supported status adapter.';
+        }
+        if (!$environment->isInventoryComplete()) {
+            $issues[] = 'Production package inventory unavailable or incomplete.';
+        }
+        if ($environment->getDistribution() === EnvironmentProfile::DIST_UNKNOWN
+            || $environment->getBranch() === '' || $matchedRules === 0
+        ) {
+            $uncertainCore = true;
+            $issues[] = 'Unknown platform or no matching core branch rule.';
+        }
+        if ($feedMetadata->isStale()) {
+            $issues[] = 'Threat feed is stale.';
+        }
+        $uncertainDomains = [];
+        if (!$environment->isInventoryComplete() || $feedMetadata->isStale()) {
+            $uncertainDomains = ['core', 'third_party'];
+        } else {
+            if ($uncertainCore) {
+                $uncertainDomains[] = 'core';
+            }
+            if ($indeterminatePackage) {
+                $uncertainDomains[] = 'third_party';
+            }
+        }
+        [$context, $changes] = $comparison->compare(
+            $projectRoot, $environment, $feedMetadata, $findings, $uncertainDomains, $previousSnapshot
+        );
+        $installation = $previousSnapshot?->getComparisonContext()['installation'] ?? null;
+        if ($installation !== null && $installation !== $context['installation']) {
+            $previousSnapshot = null;
+        }
+        $previousEnv = $previousSnapshot?->getEnvironment();
+        if ($previousEnv && $previousEnv->getBranch() !== '' && $environment->getBranch() !== ''
+            && ($previousEnv->getBranch() !== $environment->getBranch()
+                || $previousEnv->getDistribution() !== $environment->getDistribution())
+        ) {
+            $previousSnapshot = null;
+        }
+        [$findings, $unobserved] = $this->exposureWindowTracker->track(
+            $findings, $now, $previousSnapshot, $uncertainDomains, $comparison->unmeasured()
+        );
+        if ($unobserved !== []) {
+            $issues[] = 'Some previous findings lack evidence of absence.';
+        }
+        $findings = $this->sortFindings($findings);
 
+        foreach (PostureAuditorPool::unmeasuredChecks($postureResults) as $id) {
+            $issues[] = 'Posture check not measured: ' . $id;
+        }
+
+        $overallStatus = $this->calculateOverallStatus($findings, $postureResults, $issues === []);
         $snapshot = new ScanSnapshot(
             $scannedAt,
             $overallStatus,
@@ -112,25 +214,25 @@ class ScanOrchestrator implements ScanRunnerInterface
             $feedMetadata,
             $findings,
             $postureResults,
-            $errors
+            [],
+            $issues,
+            evidence: [
+                'matched_core_rules' => $matchedRules,
+                'conclusive_file_rules' => $fileRules,
+                'third_party_records' => count($thirdPartyAdvisories),
+            ],
+            unobserved: $unobserved,
+            context: $context,
+            comparison: $changes
         );
 
-        $previousSnapshot = $this->stateStorage->getLastSnapshot();
         $this->stateStorage->saveLastSnapshot($snapshot);
-
-        if ($this->adminInboxNotifier !== null) {
-            try {
-                $this->adminInboxNotifier->notifyNewCriticalExposures($snapshot, $previousSnapshot);
-            } catch (\Throwable $e) {
-                $this->logger->warning(
-                    '[LockSonar] Admin inbox notification failed: ' . $this->secretRedactor->redact($e->getMessage())
-                );
-            }
-        }
 
         if ($this->notificationDispatcher !== null) {
             try {
                 $this->notificationDispatcher->dispatchSnapshot($snapshot, $now);
+            } catch (\Kadvora\LockSonar\Model\Feed\StateStorageException $failure) {
+                throw $failure;
             } catch (\Throwable $e) {
                 $this->logger->warning(
                     '[LockSonar] Notification dispatch failed: ' . $this->secretRedactor->redact($e->getMessage())
@@ -140,11 +242,11 @@ class ScanOrchestrator implements ScanRunnerInterface
 
         $this->logger->info(
             sprintf(
-                '[LockSonar] Scan completed: status=%s findings=%d posture_checks=%d errors=%d',
+                '[LockSonar] Scan completed: status=%s findings=%d posture_checks=%d coverage=%s',
                 $overallStatus,
                 count($findings),
                 count($postureResults),
-                count($errors)
+                $snapshot->getCoverage()['status']
             )
         );
 
@@ -154,18 +256,25 @@ class ScanOrchestrator implements ScanRunnerInterface
     /**
      * @param array<int, mixed> $advisories
      * @param array{available: bool, applied: list<string>, missing: list<string>, error: string|null} $patchStatus
-     * @param array{applied_identifiers: list<string>, sources: array<string, list<string>>} $fallback
-     * @return list<Finding>
+     * @param array{applied_identifiers: list<string>, declared_identifiers: list<string>, reverted_identifiers: list<string>} $fallback
+     * @return array{list<Finding>, int, int} Findings, applicable rules and rules with conclusive file evidence.
      */
     private function evaluateCoreAdvisories(
         array $advisories,
         EnvironmentProfile $environment,
         string $projectRoot,
         array $patchStatus,
-        array $fallback
+        array $fallback,
+        bool &$indeterminate,
+        AssessmentComparison $comparison
     ): array {
         $findings = [];
-        $appliedFromPatchStatus = array_flip($patchStatus['applied']);
+        $matchedRules = 0;
+        $fileRules = 0;
+        $appliedFromPatchStatus = array_flip($patchStatus['available'] ? $patchStatus['applied'] : []);
+        $missing = array_flip($patchStatus['available'] ? $patchStatus['missing'] : []);
+        $declared = array_flip($fallback['declared_identifiers']);
+        $reverted = array_flip($fallback['reverted_identifiers']);
         $appliedFromFallback = array_flip($fallback['applied_identifiers']);
 
         foreach ($advisories as $advisory) {
@@ -177,11 +286,12 @@ class ScanOrchestrator implements ScanRunnerInterface
                 continue;
             }
 
-            $branchRule = $this->findMatchingBranchRule($advisory, $environment);
+            $branchRule = $this->findMatchingBranchRule($advisory, $environment, $indeterminate);
             if ($branchRule === null) {
                 continue;
             }
 
+            $matchedRules++;
             $patchIdentifiers = $this->normalizeUpperStringList($branchRule['patch_identifiers'] ?? []);
             $fileFingerprints = is_array($branchRule['file_fingerprints'] ?? null)
                 ? $branchRule['file_fingerprints']
@@ -189,7 +299,13 @@ class ScanOrchestrator implements ScanRunnerInterface
 
             // Layer 1: Exact code fingerprint verification (highest fidelity, O(1))
             $fingerprintMatch = $this->codeFingerprintVerifier->verifyRuleFingerprints($projectRoot, $fileFingerprints);
+            if ($fingerprintMatch !== null) {
+                $fileRules++;
+            }
+            $id = (string) ($advisory['id'] ?? '');
+            $rule = [$branchRule, $advisory['affected_modules'] ?? [], $advisory['editions'] ?? []];
             if ($fingerprintMatch === true) {
+                $comparison->record('core', $id, $rule, 'code-fingerprint');
                 continue; // Confirmed patched via file fingerprint
             }
 
@@ -197,19 +313,27 @@ class ScanOrchestrator implements ScanRunnerInterface
             if ($fingerprintMatch === false) {
                 $detectionSource = 'code-fingerprint';
             } else {
-                // Layer 2: patch-status binary evidence
-                if ($patchStatus['available'] && $this->hasAnyIdentifier($patchIdentifiers, $appliedFromPatchStatus)) {
-                    continue; // Confirmed patched via patch-status
+                $applied = $this->hasAnyIdentifier($patchIdentifiers, $appliedFromPatchStatus)
+                    || $this->hasAnyIdentifier($patchIdentifiers, $appliedFromFallback);
+                $pending = $this->hasAnyIdentifier($patchIdentifiers, $missing)
+                    || $this->hasAnyIdentifier($patchIdentifiers, $reverted);
+                $intended = $this->hasAnyIdentifier($patchIdentifiers, $declared);
+                if ($applied && !$pending) {
+                    // A local declaration alone cannot certify a change.
+                    $proof = $this->hasAnyIdentifier($patchIdentifiers, $appliedFromPatchStatus)
+                        && $fileFingerprints === [] ? 'patch-status' : null;
+                    $comparison->record('core', $id, $rule, $proof);
+                    continue;
                 }
-                // Layer 3: Fallback parser evidence (composer.lock, applied.patches.list, m2-hotfixes, composer.json)
-                if ($this->hasAnyIdentifier($patchIdentifiers, $appliedFromFallback)) {
-                    continue; // Confirmed patched via fallback metadata
-                }
-                if ($patchStatus['available']) {
-                    $detectionSource = 'patch-status';
-                }
+                $detectionSource = match (true) {
+                    $pending && ($applied || $intended) => 'patch-conflict',
+                    $pending => 'patch-missing',
+                    $intended => 'patch-declared',
+                    default => 'branch-rule',
+                };
             }
 
+            $comparison->record('core', $id, $rule);
             $affectedModules = $this->normalizeStringList($advisory['affected_modules'] ?? []);
             $status = $this->reachabilityEvaluator->evaluate($affectedModules);
             if ($status === Finding::STATUS_NOT_APPLICABLE) {
@@ -266,11 +390,12 @@ class ScanOrchestrator implements ScanRunnerInterface
                 null,
                 $environment->getBaseVersion() !== '' ? $environment->getBaseVersion() : null,
                 null,
-                is_string($advisory['published_at'] ?? null) ? $advisory['published_at'] : null
+                is_string($advisory['published_at'] ?? null) ? $advisory['published_at'] : null,
+                is_string($advisory['cvss_source'] ?? null) ? $advisory['cvss_source'] : 'unknown'
             );
         }
 
-        return $findings;
+        return [$findings, $matchedRules, $fileRules];
     }
 
     /**
@@ -302,7 +427,7 @@ class ScanOrchestrator implements ScanRunnerInterface
      * @param array<string, mixed> $advisory
      * @return array<string, mixed>|null
      */
-    private function findMatchingBranchRule(array $advisory, EnvironmentProfile $environment): ?array
+    private function findMatchingBranchRule(array $advisory, EnvironmentProfile $environment, bool &$indeterminate): ?array
     {
         $rules = $advisory['branch_rules'] ?? null;
         if (!is_array($rules)) {
@@ -312,6 +437,9 @@ class ScanOrchestrator implements ScanRunnerInterface
         $branch = $environment->getBranch();
         $baseVersion = $environment->getBaseVersion();
 
+        if ($branch === '' || $baseVersion === '') {
+            return null;
+        }
         foreach ($rules as $rule) {
             if (!is_array($rule)) {
                 continue;
@@ -326,9 +454,13 @@ class ScanOrchestrator implements ScanRunnerInterface
                 : '';
 
             if ($requiresBase !== '' && $baseVersion !== '') {
-                $isRangeExpr = preg_match('/[<>=^~|,]/', $requiresBase) === 1;
+                $isRangeExpr = !preg_match('/^v?\d+\.\d+\.\d+(?:-p\d+)?$/i', $requiresBase);
                 if ($isRangeExpr) {
-                    if (!$this->semverMatcher->satisfies($baseVersion, $requiresBase)) {
+                    $matches = $this->semverMatcher->satisfies($baseVersion, $requiresBase);
+                    if ($matches === null) {
+                        $indeterminate = true;
+                    }
+                    if (!$matches) {
                         continue;
                     }
                 } elseif ($this->semverMatcher->compare($baseVersion, $requiresBase) < 0) {
@@ -397,8 +529,7 @@ class ScanOrchestrator implements ScanRunnerInterface
     private function calculateOverallStatus(
         array $findings,
         array $postureResults,
-        bool $feedSuccess,
-        bool $feedStale
+        bool $coverageComplete
     ): string {
         foreach ($findings as $finding) {
             if ($finding->getStatus() !== Finding::STATUS_ACTIVE_EXPOSURE) {
@@ -416,12 +547,12 @@ class ScanOrchestrator implements ScanRunnerInterface
         }
 
         foreach ($postureResults as $result) {
-            if ($result->getStatus() === PostureResult::STATUS_FAIL) {
+            if ($result->getStatus() !== PostureResult::STATUS_PASS) {
                 return ScanSnapshot::STATUS_MAINTENANCE_NEEDED;
             }
         }
 
-        if (!$feedSuccess || $feedStale) {
+        if (!$coverageComplete) {
             return ScanSnapshot::STATUS_MAINTENANCE_NEEDED;
         }
 

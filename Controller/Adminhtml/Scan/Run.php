@@ -75,12 +75,12 @@ class Run extends Action implements HttpPostActionInterface
 
             return $result->setData([
                 'success' => true,
+                'coverage' => $snapshot->getCoverage(),
+                'failed_attempt_at' => $snapshot->getFailedAttemptAt(),
+                'retained_status' => $snapshot->getRetainedStatus(),
                 'overall_status' => $snapshot->getOverallStatus(),
                 'scanned_at' => $snapshot->getScannedAt(),
-                'last_snapshot_label' => (string) __(
-                    'Last snapshot: %1',
-                    $this->dashboardViewModel->formatUtcDateTime($snapshot->getScannedAt())
-                ),
+                'last_snapshot_label' => $this->dashboardViewModel->getSnapshotLabel($snapshot),
                 'dashboard_html' => $this->renderDashboardContentHtml($snapshot),
                 'active_exposures' => $activeExposures,
                 'mitigated_count' => $mitigatedCount,
@@ -89,7 +89,22 @@ class Run extends Action implements HttpPostActionInterface
                 'posture_total' => $postureTotal,
                 'signature_valid' => $snapshot->getFeed()->isSignatureValid(),
                 'errors' => $snapshot->getErrors(),
-                'message' => (string) __('Security scan completed.'),
+                'message' => $snapshot->getFailedAttemptAt() !== null
+                    ? (string) __('Feed refresh failed.')
+                    : (string) __('Security scan completed.'),
+            ]);
+        } catch (\Kadvora\LockSonar\Model\Detector\ScanInProgress) {
+            $result->setHttpResponseCode(409);
+            return $result->setData([
+                'success' => false,
+                'message' => (string) __('A LockSonar scan is already running.'),
+            ]);
+        } catch (\Kadvora\LockSonar\Model\Feed\StateStorageException) {
+            $result->setHttpResponseCode(500);
+            return $result->setData([
+                'success' => false,
+                'status' => 'STATE_ERROR',
+                'message' => (string) __('Scan interrupted. Check the LockSonar log and reload the saved assessment.'),
             ]);
         } catch (\Throwable $exception) {
             $this->logger->error(

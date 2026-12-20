@@ -9,6 +9,9 @@ use Kadvora\LockSonar\Api\Data\ScanSnapshot;
 
 final class TechnicalBriefGenerator
 {
+    private const ASSESSMENT_LIMITS = 'This passive assessment covers only the available catalog and configured checks. '
+        . 'It cannot establish the absence of other issues or provide PCI-DSS certification.';
+
     private const SEVERITY_ORDER = [
         Finding::SEVERITY_CRITICAL => 1,
         'HIGH' => 2,
@@ -54,20 +57,33 @@ final class TechnicalBriefGenerator
         $lines = [];
         $lines[] = sprintf('# LockSonar Security Technical Brief — %s', $label);
         $lines[] = '';
-        $lines[] = '> Deployment-agnostic security assessment generated in strict read-only mode. Apply remediation through your organization\'s standard VCS, CI/CD, and change-management pipeline.';
+        $lines[] = '> ' . self::ASSESSMENT_LIMITS;
+        $notice = EvidenceNotice::forAssessment($snapshot);
+        if ($notice !== null) {
+            $lines[] = '> **' . $notice . '**';
+        }
         $lines[] = '';
         $lines[] = '## 1. Environment & Threat Intelligence Verification';
         $lines[] = '';
         $lines[] = '| Field | Value |';
         $lines[] = '| --- | --- |';
         $lines[] = sprintf('| **Overall Status** | `%s` |', $snapshot->getOverallStatus());
-        $lines[] = sprintf('| **Scanned At (UTC)** | `%s` |', $snapshot->getScannedAt());
+        $lines[] = sprintf('| **Coverage** | %s |', $snapshot->getCoverage()['status']);
+        if ($snapshot->getFailedAttemptAt() !== null) {
+            $lines[] = sprintf('| **Failed attempt (UTC)** | `%s` |', $snapshot->getFailedAttemptAt());
+            $lines[] = $snapshot->hasAssessment()
+                ? sprintf('| **Previous assessment (UTC)** | `%s` |', $snapshot->getScannedAt())
+                : '| **Assessment** | No assessment available |';
+        } else {
+            $lines[] = sprintf('| **Scanned At (UTC)** | `%s` |', $snapshot->getScannedAt());
+        }
         $lines[] = sprintf(
             '| **Platform** | `%s` `%s` (Branch `%s`) |',
             $env->getDistribution(),
-            $env->getBaseVersion() !== '' ? $env->getBaseVersion() : 'unknown',
+            $env->getDistributionVersion() !== '' ? $env->getDistributionVersion() : 'unknown',
             $env->getBranch() !== '' ? $env->getBranch() : 'unknown'
         );
+        $lines[] = sprintf('| **Patch status adapter** | `%s` |', $env->getPatchStatus());
         $lines[] = sprintf('| **PHP Runtime** | `%s` |', $env->getPhpVersion());
         $lines[] = sprintf(
             '| **Patch Tooling Detected** | %s |',
@@ -82,17 +98,19 @@ final class TechnicalBriefGenerator
         $lines[] = sprintf(
             '| **Ed25519 Signature** | `%s` / Feed Freshness: `%s` |',
             $feed->isSignatureValid() ? 'VALID' : 'INVALID',
-            $feed->isStale() ? 'STALE_FEED' : 'FRESH'
+            $snapshot->getFailedAttemptAt() !== null ? 'UNAVAILABLE' : ($feed->isStale() ? 'STALE_FEED' : 'FRESH')
         );
-        $lines[] = sprintf(
-            '| **Summary Counts** | Active Exposures: **%d** (Critical: **%d**) · Mitigated/Disabled: **%d** |',
-            $activeCount,
-            $criticalCount,
-            $mitigatedCount
-        );
+        if ($snapshot->hasAssessment()) {
+            $lines[] = sprintf(
+                '| **Summary Counts** | Active Exposures: **%d** (Critical: **%d**) · Mitigated/Disabled: **%d** |',
+                $activeCount,
+                $criticalCount,
+                $mitigatedCount
+            );
+        }
         $lines[] = '';
 
-        $errors = $snapshot->getErrors();
+        $errors = $snapshot->getWarnings();
         if ($errors !== []) {
             $lines[] = '### Scan Warnings / Feed Notices';
             $lines[] = '';
@@ -102,11 +120,13 @@ final class TechnicalBriefGenerator
             $lines[] = '';
         }
 
+        array_push($lines, ...$this->renderFollowUp($snapshot));
+
         $lines[] = '## 2. Prioritized Advisories & Chronological Remediation Sequence';
         $lines[] = '';
 
         if ($findings === []) {
-            $lines[] = 'No active or mitigated vulnerability exposures were detected for this environment snapshot.';
+            $lines[] = 'No findings recorded in the available data.';
             $lines[] = '';
         } else {
             $index = 1;
@@ -144,7 +164,7 @@ final class TechnicalBriefGenerator
                     $lines[] = sprintf('- **CVEs:** `%s`', implode('`, `', $finding->getCves()));
                 }
                 if ($finding->getCvssScore() !== null) {
-                    $cvssText = number_format($finding->getCvssScore(), 1);
+                    $cvssText = number_format($finding->getCvssScore(), 1) . ' (' . $finding->getCvssSource() . ')';
                     if ($finding->getVendorPriority() !== null) {
                         $cvssText .= sprintf(' (Vendor Priority: %s)', $finding->getVendorPriority());
                     }
@@ -171,13 +191,16 @@ final class TechnicalBriefGenerator
                 if ($finding->getAffectedModules() !== []) {
                     $lines[] = sprintf('- **Affected Modules:** `%s`', implode('`, `', $finding->getAffectedModules()));
                 }
-                if ($finding->getExposureDays() !== null || $finding->getFirstExposedAt() !== null) {
-                    $lines[] = sprintf(
-                        '- **Observed Exposure Window:** %s day(s)%s',
-                        $finding->getExposureDays() !== null ? (string) $finding->getExposureDays() : '0',
-                        $finding->getFirstExposedAt() !== null ? sprintf(' (first observed %s)', $finding->getFirstExposedAt()) : ''
-                    );
-                }
+                $lines[] = '- **Public advisory date:** ' . $this->formatMarkdownValue(
+                    $this->sanitizeDynamicText($finding->getPublishedAt() ?: 'Unknown')
+                );
+                $lines[] = '- **First observed locally:** ' . $this->formatMarkdownValue(
+                    $this->sanitizeDynamicText($finding->getFirstExposedAt() ?: 'Unknown')
+                );
+                $duration = $finding->getExposureDays() !== null
+                    ? sprintf('%d day(s)', $finding->getExposureDays())
+                    : ($finding->hasObservationGap() ? 'Unknown (observation gap)' : 'Unknown');
+                $lines[] = '- **Local duration:** ' . $duration;
 
                 if ($finding->getMitigations() !== []) {
                     $lines[] = '- **Verified Defensive Mitigations (By Layer):**';
@@ -239,11 +262,143 @@ final class TechnicalBriefGenerator
         return implode("\n", $lines);
     }
 
+    /** @return list<string> */
+    private function renderFollowUp(ScanSnapshot $snapshot): array
+    {
+        $comparison = $this->reportComparison($snapshot);
+        $lines = ['### Assessment Follow-up', ''];
+        if ($comparison !== null) {
+            $lines[] = 'Previous assessment (UTC): ' . $this->formatMarkdownValue($comparison['previous_at']);
+            $lines[] = '';
+            if ($comparison['rows'] === []) {
+                $lines[] = 'No comparison rows were recorded.';
+            } else {
+                $lines[] = '| ID | Domain | Change | Previous status | Current status | Previous source | Current source |';
+                $lines[] = '| --- | --- | --- | --- | --- | --- | --- |';
+                foreach ($comparison['rows'] as $row) {
+                    $change = match ($row['change']) {
+                        'new' => 'Newly listed',
+                        'present' => 'Still listed',
+                        'verified_absent' => 'Verified absent',
+                        'not_checked' => 'Not checked',
+                        default => 'Unknown',
+                    };
+                    $cells = [
+                        $row['id'], $row['domain'], $change, $row['previous_status'], $row['status'],
+                        $row['previous_source'], $row['source'],
+                    ];
+                    $lines[] = '| ' . implode(' | ', array_map($this->formatMarkdownValue(...), $cells)) . ' |';
+                }
+            }
+            $lines[] = '';
+        }
+        $lines[] = $this->comparisonLimits($snapshot, $comparison !== null);
+        $lines[] = '';
+        foreach ($this->followUpTasks($snapshot, array_column($comparison['rows'] ?? [], 'change')) as $task) {
+            $lines[] = sprintf('- **%s** — %s', $task['priority'], $task['task']);
+        }
+        $lines[] = '';
+
+        return $lines;
+    }
+
+    /**
+     * @return array{previous_at:string,rows:list<array{
+     *     id:string,domain:string,change:string,
+     *     previous_status:?string,status:?string,previous_source:?string,source:?string
+     * }>}|null
+     */
+    private function reportComparison(ScanSnapshot $snapshot): ?array
+    {
+        $comparison = $snapshot->getComparison();
+        if ($comparison === null) {
+            return null;
+        }
+
+        $comparison['previous_at'] = $this->sanitizeDynamicText($comparison['previous_at']);
+        $sanitizeNullable = fn (?string $value): ?string => $value === null ? null : $this->sanitizeDynamicText($value);
+        foreach ($comparison['rows'] as $index => $row) {
+            $comparison['rows'][$index] = [
+                'id' => $this->sanitizeDynamicText($row['id']),
+                'domain' => $this->sanitizeDynamicText($row['domain']),
+                'change' => $this->sanitizeDynamicText($row['change']),
+                'previous_status' => $sanitizeNullable($row['previous_status']),
+                'status' => $sanitizeNullable($row['status']),
+                'previous_source' => $sanitizeNullable($row['previous_source']),
+                'source' => $sanitizeNullable($row['source']),
+            ];
+        }
+
+        return $comparison;
+    }
+
+    private function comparisonLimits(ScanSnapshot $snapshot, bool $hasComparison): string
+    {
+        if ($hasComparison) {
+            return 'Newly listed means added to the findings since the previous assessment. '
+                . 'Exposure onset is unknown from the comparison. Verified absence applies to the evidence checked. '
+                . '“Not checked” means the change could not be verified. Review any current finding before closing the issue.';
+        }
+
+        return ComparisonNotice::unavailable($snapshot);
+    }
+
+    /**
+     * @param list<string> $changes
+     * @return list<array{priority:string,task:string}>
+     */
+    private function followUpTasks(ScanSnapshot $snapshot, array $changes): array
+    {
+        $immediate = [];
+        $planned = [];
+        foreach ($snapshot->getFindings() as $finding) {
+            if ($finding->getStatus() !== Finding::STATUS_ACTIVE_EXPOSURE) {
+                continue;
+            }
+            if ($finding->getSeverity() === Finding::SEVERITY_CRITICAL || $finding->isActivelyExploited() || $finding->isCisaKev()) {
+                $immediate['advisories'] = 'Verify detection evidence and vendor guidance for critical or exploited exposures.';
+            } else {
+                $planned['advisories'] = 'Review vendor prerequisites and mitigation evidence for remaining active advisories.';
+            }
+        }
+        foreach ($snapshot->getPostureResults() as $check) {
+            if ($check->getStatus() === PostureResult::STATUS_FAIL) {
+                $immediate['posture'] = 'Review the observed configuration and guidance for failed posture checks.';
+            } elseif ($check->getStatus() === PostureResult::STATUS_WARN) {
+                $planned['posture'] = 'Assign posture warnings to their control owners for review.';
+            }
+        }
+
+        $tasks = [];
+        if ($immediate !== []) {
+            $tasks[] = ['priority' => 'Immediate', 'task' => implode(' ', $immediate)];
+        }
+        if ($planned !== []) {
+            $tasks[] = ['priority' => 'Planned', 'task' => implode(' ', $planned)];
+        }
+        if ($snapshot->getFailedAttemptAt() !== null) {
+            $tasks[] = ['priority' => 'Validation', 'task' => 'Check feed availability and confirm a successful assessment before comparing results.'];
+        } elseif ($snapshot->getCoverage()['status'] !== 'complete' || in_array('not_checked', $changes, true)) {
+            $tasks[] = ['priority' => 'Validation', 'task' => 'Review coverage notices and confirm fresh evidence for unchecked advisories.'];
+        }
+        if ($tasks === []) {
+            $tasks[] = ['priority' => 'Routine', 'task' => 'Review the next scheduled assessment and keep this report for reference.'];
+        }
+
+        return $tasks;
+    }
+
     public function generateJson(ScanSnapshot $snapshot, string $storeLabel = 'Magento Store'): string
     {
         $findings = $this->orderFindingsChronologically($snapshot->getFindings());
         $label = $this->sanitizeDynamicText(trim($storeLabel) !== '' ? trim($storeLabel) : 'Magento Store');
+        $comparison = $this->reportComparison($snapshot);
 
+        $limits = [self::ASSESSMENT_LIMITS, $this->comparisonLimits($snapshot, $comparison !== null)];
+        $notice = EvidenceNotice::forAssessment($snapshot);
+        if ($notice !== null) {
+            $limits[] = $notice;
+        }
         $payload = [
             'report_type' => 'locksonar_technical_brief',
             'schema_version' => '1.0',
@@ -251,11 +406,17 @@ final class TechnicalBriefGenerator
             'deployment_agnostic_notice' => 'Passive read-only assessment. Remediation must be executed through your organization change-management and CI/CD workflow.',
             'scanned_at' => $snapshot->getScannedAt(),
             'overall_status' => $snapshot->getOverallStatus(),
+            'coverage' => $snapshot->getCoverage(),
+            'comparison' => $comparison,
+            'assessment_limits' => $limits,
+            'follow_up_tasks' => $this->followUpTasks($snapshot, array_column($comparison['rows'] ?? [], 'change')),
+            'failed_attempt_at' => $snapshot->getFailedAttemptAt(),
+            'retained_status' => $snapshot->getRetainedStatus(),
             'environment' => $snapshot->getEnvironment()->toArray(),
             'threat_feed' => $snapshot->getFeed()->toArray(),
             'warnings' => array_map(
                 fn (string $error): string => $this->sanitizeDynamicText($error),
-                $snapshot->getErrors()
+                $snapshot->getWarnings()
             ),
             'findings' => array_map(
                 fn (Finding $finding): array => $this->serializeFinding($finding),
@@ -325,6 +486,10 @@ final class TechnicalBriefGenerator
      */
     private function serializeFinding(Finding $finding): array
     {
+        $firstObserved = $finding->getFirstExposedAt();
+        $published = $finding->getPublishedAt();
+        $firstObserved = $firstObserved ? $this->sanitizeDynamicText($firstObserved) : null;
+
         return [
             'id' => $this->sanitizeDynamicText($finding->getId()),
             'advisory_id' => $this->sanitizeDynamicText($finding->getAdvisoryId()),
@@ -332,6 +497,7 @@ final class TechnicalBriefGenerator
             'target_type' => $finding->getTargetType(),
             'severity' => $finding->getSeverity(),
             'cvss_score' => $finding->getCvssScore(),
+            'cvss_source' => $finding->getCvssSource(),
             'vendor_priority' => $finding->getVendorPriority(),
             'cves' => $finding->getCves(),
             'status' => $finding->getStatus(),
@@ -350,8 +516,10 @@ final class TechnicalBriefGenerator
             'installed_version' => $finding->getInstalledVersion(),
             'fixed_version' => $finding->getFixedVersion(),
             'exposure_window' => [
-                'first_exposed_at' => $finding->getFirstExposedAt(),
+                'first_observed_at' => $firstObserved,
+                'first_exposed_at' => $firstObserved,
                 'exposure_days' => $finding->getExposureDays(),
+                'observation_gap' => $finding->hasObservationGap(),
             ],
             'mitigations' => array_map(
                 fn (array $item): array => [
@@ -372,7 +540,7 @@ final class TechnicalBriefGenerator
                 ),
             ],
             'official_urls' => $finding->getOfficialUrls(),
-            'published_at' => $finding->getPublishedAt(),
+            'published_at' => $published ? $this->sanitizeDynamicText($published) : null,
         ];
     }
 
@@ -403,5 +571,17 @@ final class TechnicalBriefGenerator
     private function escapeMarkdownCell(string $value): string
     {
         return str_replace(["\r", "\n", '|'], [' ', ' ', '\\|'], trim($value));
+    }
+
+    private function formatMarkdownValue(?string $value): string
+    {
+        if ($value === null || trim($value) === '') {
+            return '—';
+        }
+
+        return strtr(htmlspecialchars($value, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'), [
+            "\r" => ' ', "\n" => ' ', '|' => '&#124;', '\\' => '&#92;', '`' => '&#96;',
+            '[' => '&#91;', ']' => '&#93;',
+        ]);
     }
 }

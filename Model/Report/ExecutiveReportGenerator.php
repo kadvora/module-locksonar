@@ -36,15 +36,21 @@ final class ExecutiveReportGenerator
         $activeExposures = 0;
         $criticalActive = 0;
         $activelyExploited = 0;
+        $otherActive = 0;
         $mitigatedDisabled = 0;
         foreach ($findings as $finding) {
             if ($finding->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE) {
                 $activeExposures++;
-                if ($finding->getSeverity() === Finding::SEVERITY_CRITICAL) {
+                $critical = $finding->getSeverity() === Finding::SEVERITY_CRITICAL;
+                $exploited = $finding->isActivelyExploited() || $finding->isCisaKev();
+                if ($critical) {
                     $criticalActive++;
                 }
-                if ($finding->isActivelyExploited() || $finding->isCisaKev()) {
+                if ($exploited) {
                     $activelyExploited++;
+                }
+                if (!$critical && !$exploited) {
+                    $otherActive++;
                 }
             } elseif ($finding->getStatus() === Finding::STATUS_MITIGATED_BY_DISABLED_MODULE) {
                 $mitigatedDisabled++;
@@ -83,23 +89,46 @@ final class ExecutiveReportGenerator
             ],
         };
 
-        $findingsRowsHtml = $this->renderFindingsSection($findings);
+        $coverageStatus = $snapshot->getCoverage()['status'];
+        $partial = $coverageStatus === 'partial';
+        $statusMeta['summary'] = EvidenceNotice::forAssessment($snapshot) ?? $statusMeta['summary'];
+        $findingsRowsHtml = $this->renderFindingsSection($findings, $partial);
         $postureRowsHtml = $this->renderPostureSection($postureResults);
-        $warningsHtml = $this->renderWarningsSection($snapshot->getErrors());
+        $warningsHtml = $this->renderWarningsSection($snapshot->getWarnings());
 
         $sigBadgeClass = $feed->isSignatureValid() ? 'badge-pass' : 'badge-fail';
         $sigBadgeText = $feed->isSignatureValid() ? 'ED25519 VERIFIED' : 'SIGNATURE UNVERIFIED';
-        $freshBadgeClass = $feed->isStale() ? 'badge-warn' : 'badge-info';
-        $freshBadgeText = $feed->isStale() ? 'STALE_FEED' : 'CURRENT';
+        $failed = $snapshot->getFailedAttemptAt() !== null;
+        $freshBadgeClass = $failed || $feed->isStale() ? 'badge-warn' : 'badge-info';
+        $freshBadgeText = $failed ? 'REFRESH FAILED' : ($feed->isStale() ? 'STALE_FEED' : 'CURRENT');
+        $signatureLabel = $failed && $snapshot->hasAssessment() ? 'Previous signature' : 'Signature';
 
         $platformSummary = sprintf(
             '%s %s (Branch %s · PHP %s)',
             $this->formatDistributionLabel($env->getDistribution()),
-            $env->getBaseVersion() !== '' ? $env->getBaseVersion() : 'unknown',
+            $env->getDistributionVersion() !== '' ? $env->getDistributionVersion() : 'unknown',
             $env->getBranch() !== '' ? $env->getBranch() : 'unknown',
             $env->getPhpVersion()
         );
-        $assessmentUtc = $this->formatUtcDateTime($snapshot->getScannedAt());
+        $dateLabel = $failed ? 'Failed attempt' : 'Assessment UTC';
+        $date = $this->formatUtcDateTime($snapshot->getFailedAttemptAt() ?? $snapshot->getScannedAt());
+        if ($failed && $snapshot->hasAssessment()) {
+            $statusMeta['summary'] = 'Previous assessment from ' . $this->formatUtcDateTime($snapshot->getScannedAt())
+                . '. The latest refresh failed. ' . $statusMeta['summary'];
+        }
+        $coverage = match ($coverageStatus) {
+            'complete' => 'Complete for configured checks',
+            'partial' => 'Partial coverage',
+            default => 'Coverage unknown',
+        };
+        $followUpHtml = $this->renderFollowUpSection(
+            $snapshot,
+            $criticalActive > 0 || $activelyExploited > 0,
+            $otherActive > 0,
+            $postureFail > 0,
+            $postureWarn > 0,
+            $coverageStatus
+        );
 
         return '<!DOCTYPE html>' . "\n"
             . '<html lang="en">' . "\n"
@@ -128,9 +157,9 @@ final class ExecutiveReportGenerator
             . '        </div>' . "\n"
             . '      </div>' . "\n"
             . '      <div class="header-meta">' . "\n"
-            . '        <div class="meta-row"><span>Assessment UTC</span><strong class="nowrap">' . $this->e($assessmentUtc) . '</strong></div>' . "\n"
+            . '        <div class="meta-row"><span>' . $dateLabel . '</span><strong class="nowrap">' . $this->e($date) . '</strong></div>' . "\n"
             . '        <div class="meta-row"><span>Threat Feed</span><strong class="nowrap">' . $this->e($feed->getFeedId() !== '' ? $feed->getFeedId() : 'n/a') . ' #' . $feed->getSequenceNumber() . '</strong></div>' . "\n"
-            . '        <div class="meta-row"><span>Cryptographic Proof</span><span class="badge-group"><span class="badge ' . $sigBadgeClass . '">' . $sigBadgeText . '</span> <span class="badge ' . $freshBadgeClass . '">' . $freshBadgeText . '</span></span></div>' . "\n"
+            . '        <div class="meta-row"><span>' . $signatureLabel . '</span><span class="badge-group"><span class="badge ' . $sigBadgeClass . '">' . $sigBadgeText . '</span> <span class="badge ' . $freshBadgeClass . '">' . $freshBadgeText . '</span></span></div>' . "\n"
             . '      </div>' . "\n"
             . '    </header>' . "\n"
             . '    <main>' . "\n"
@@ -138,42 +167,48 @@ final class ExecutiveReportGenerator
             . '        <div class="status-pill">' . $statusMeta['label'] . '</div>' . "\n"
             . '        <p>' . $this->e($statusMeta['summary']) . '</p>' . "\n"
             . '      </section>' . "\n"
+            . '      <p class="section-intro"><strong>' . $coverage . '.</strong> Results cover only the available catalog and configured checks. This report cannot rule out other issues or provide PCI-DSS certification.</p>' . "\n"
             . '      <section class="kpi-grid">' . "\n"
             . '        <article class="kpi-card">' . "\n"
             . '          <span class="kpi-label">Active Exposures</span>' . "\n"
-            . '          <strong class="kpi-value ' . ($activeExposures > 0 ? 'tone-fail' : 'tone-pass') . '">' . $activeExposures . '</strong>' . "\n"
-            . '          <span class="kpi-foot">' . $criticalActive . ' critical · ' . $activelyExploited . ' exploited / KEV</span>' . "\n"
+            . '          <strong class="kpi-value ' . ($activeExposures > 0 ? 'tone-fail' : ($partial ? 'tone-warn' : 'tone-pass')) . '">' . ($snapshot->hasAssessment() ? $activeExposures : 'Unknown') . '</strong>' . "\n"
+            . ($snapshot->hasAssessment()
+                ? '          <span class="kpi-foot">' . $criticalActive . ' critical · ' . $activelyExploited . ' exploited / KEV</span>' . "\n"
+                : '')
             . '        </article>' . "\n"
             . '        <article class="kpi-card">' . "\n"
             . '          <span class="kpi-label">Mitigated by Architecture</span>' . "\n"
-            . '          <strong class="kpi-value tone-info">' . $mitigatedDisabled . '</strong>' . "\n"
+            . '          <strong class="kpi-value tone-info">' . ($snapshot->hasAssessment() ? $mitigatedDisabled : 'Unknown') . '</strong>' . "\n"
             . '          <span class="kpi-foot">Affected modules disabled in deployment</span>' . "\n"
             . '        </article>' . "\n"
             . '        <article class="kpi-card">' . "\n"
             . '          <span class="kpi-label">PCI-DSS 4.0 Posture</span>' . "\n"
-            . '          <strong class="kpi-value ' . ($postureFail > 0 ? 'tone-fail' : ($postureWarn > 0 ? 'tone-warn' : 'tone-pass')) . '">' . $posturePass . '/' . count($postureResults) . '</strong>' . "\n"
-            . '          <span class="kpi-foot">' . $postureFail . ' fail · ' . $postureWarn . ' warn</span>' . "\n"
+            . '          <strong class="kpi-value ' . ($postureFail > 0 ? 'tone-fail' : ($partial || $postureWarn > 0 ? 'tone-warn' : 'tone-pass')) . '">' . ($postureResults === [] ? 'Not assessed' : $posturePass . '/' . count($postureResults)) . '</strong>' . "\n"
+            . ($postureResults !== []
+                ? '          <span class="kpi-foot">' . $postureFail . ' fail · ' . $postureWarn . ' warn</span>' . "\n"
+                : '')
             . '        </article>' . "\n"
             . '        <article class="kpi-card">' . "\n"
-            . '          <span class="kpi-label">Feed Integrity</span>' . "\n"
-            . '          <strong class="kpi-value ' . ($feed->isSignatureValid() && !$feed->isStale() ? 'tone-pass' : 'tone-warn') . '">' . ($feed->isSignatureValid() ? 'Valid' : 'Check') . '</strong>' . "\n"
+            . '          <span class="kpi-label">' . ($failed ? 'Refresh failed' : 'Feed Integrity') . '</span>' . "\n"
+            . '          <strong class="kpi-value ' . (!$failed && $feed->isSignatureValid() && !$feed->isStale() ? 'tone-pass' : 'tone-warn') . '">' . ($failed ? 'Unavailable' : ($feed->isSignatureValid() ? 'Valid' : 'Check')) . '</strong>' . "\n"
             . '          <span class="kpi-foot">Ed25519 · Anti-rollback seq #' . $feed->getSequenceNumber() . '</span>' . "\n"
             . '        </article>' . "\n"
             . '      </section>' . "\n"
             . $warningsHtml
+            . $followUpHtml
             . '      <section class="report-section">' . "\n"
             . '        <h2>1. Vulnerability &amp; Patch Exposure Overview</h2>' . "\n"
             . '        <p class="section-intro">Prioritized list of applicable core platform advisories, isolated security patches, and third-party extension exposures detected via read-only inspection.</p>' . "\n"
             . $findingsRowsHtml
             . '      </section>' . "\n"
             . '      <section class="report-section">' . "\n"
-            . '        <h2>2. Defensive Posture Compliance (PCI-DSS 4.0)</h2>' . "\n"
+            . '        <h2>2. Defensive Posture Checks (PCI-DSS 4.0)</h2>' . "\n"
             . '        <p class="section-intro">Configuration hygiene and compensating controls assessed passively without reading secrets or mutating application state.</p>' . "\n"
             . $postureRowsHtml
             . '      </section>' . "\n"
             . '    </main>' . "\n"
             . '    <footer class="report-footer">' . "\n"
-            . '      <p><strong>Audit Scope &amp; Privacy Guarantee:</strong> Generated by LockSonar in strict read-only mode. No environment secrets, credentials, payment data, or internal server filesystem paths are included in this document. Remediation must follow your approved engineering release process.</p>' . "\n"
+            . '      <p><strong>Before sharing:</strong> Review the store name, platform versions, findings and configuration checks. Share only with authorized recipients.</p>' . "\n"
             . '      <p class="print-hint">Use your browser\'s Print dialog (Ctrl+P / Cmd+P) and choose "Save as PDF" for archival or client delivery.</p>' . "\n"
             . '    </footer>' . "\n"
             . '  </div>' . "\n"
@@ -181,13 +216,88 @@ final class ExecutiveReportGenerator
             . '</html>' . "\n";
     }
 
+    private function renderFollowUpSection(
+        ScanSnapshot $snapshot,
+        bool $urgentExposure,
+        bool $otherExposure,
+        bool $failedControl,
+        bool $warnedControl,
+        string $coverageStatus
+    ): string {
+        $comparison = $snapshot->getComparison();
+        $failed = $snapshot->getFailedAttemptAt() !== null;
+        $counts = ['new' => 0, 'present' => 0, 'verified_absent' => 0, 'not_checked' => 0];
+        $summary = ComparisonNotice::unavailable($snapshot);
+        $limits = '';
+        if ($comparison !== null) {
+            foreach ($comparison['rows'] as $row) {
+                $counts[$row['change']]++;
+            }
+            $summary = sprintf(
+                'Compared with %s: %d newly listed · %d still listed · %d verified absent · %d not checked',
+                $this->sanitizeDynamicText($this->formatUtcDateTime($comparison['previous_at'])),
+                $counts['new'],
+                $counts['present'],
+                $counts['verified_absent'],
+                $counts['not_checked']
+            );
+            $limits = '<p class="section-intro">Newly listed means added to the findings since the previous assessment. '
+                . 'Exposure onset is unknown from the comparison. Verified absence applies to the evidence checked. '
+                . '“Not checked” means the change could not be verified. Review any current finding before closing the issue.</p>' . "\n";
+        }
+
+        $tasks = [];
+        if ($urgentExposure || $failedControl) {
+            $immediate = [];
+            if ($urgentExposure) {
+                $immediate[] = 'Assign an owner to review critical or exploited exposures and confirm current safeguards.';
+            }
+            if ($failedControl) {
+                $immediate[] = 'Ask the control owner to review failed PCI-DSS posture checks.';
+            }
+            $tasks['Immediate'] = implode(' ', $immediate);
+        }
+        if ($otherExposure || $warnedControl) {
+            $planned = [];
+            if ($otherExposure) {
+                $planned[] = 'Schedule a review of the remaining active advisories.';
+            }
+            if ($warnedControl) {
+                $planned[] = 'Assign posture warnings to their control owners.';
+            }
+            $tasks['Planned'] = implode(' ', $planned);
+        }
+        if ($failed) {
+            $tasks['Validation'] = 'Ask the monitoring owner to check feed availability and confirm a successful refresh.';
+        } elseif ($coverageStatus !== 'complete' || $counts['not_checked'] > 0) {
+            $tasks['Validation'] = 'Review the coverage limits and arrange a follow-up assessment for unchecked areas.';
+        }
+        if ($tasks === []) {
+            $tasks['Routine'] = 'Review the next scheduled assessment and keep this report for reference.';
+        }
+        $taskHtml = [];
+        foreach ($tasks as $priority => $task) {
+            $taskHtml[] = '<li><strong>' . $priority . '</strong> — ' . $task . '</li>';
+        }
+
+        return '      <section class="report-section">' . "\n"
+            . '        <h2>Assessment Follow-up</h2>' . "\n"
+            . '        <p>' . $this->e($summary) . '</p>' . "\n"
+            . $limits
+            . '        <ul>' . implode('', $taskHtml) . '</ul>' . "\n"
+            . '      </section>' . "\n";
+    }
+
     /**
      * @param list<Finding> $findings
      */
-    private function renderFindingsSection(array $findings): string
+    private function renderFindingsSection(array $findings, bool $partial): string
     {
         if ($findings === []) {
-            return '      <div class="empty-state">No active or mitigated vulnerability findings were detected in this assessment.</div>' . "\n";
+            $message = $partial
+                ? 'No findings recorded in the available data.'
+                : 'No active or mitigated vulnerability findings were detected in this assessment.';
+            return '      <div class="empty-state">' . $message . '</div>' . "\n";
         }
 
         $rows = [];
@@ -208,6 +318,11 @@ final class ExecutiveReportGenerator
             if ($finding->isActivelyExploited()) {
                 $flags[] = '<span class="badge badge-fail">ACTIVELY EXPLOITED</span>';
             }
+            if ($finding->getDetectionSource() === 'patch-conflict') {
+                $flags[] = '<span class="badge badge-warn">Conflicting patch records</span>';
+            } elseif ($finding->getDetectionSource() === 'patch-declared') {
+                $flags[] = '<span class="badge badge-warn">Patch application unconfirmed</span>';
+            }
             if ($finding->isCisaKev()) {
                 $flags[] = '<span class="badge badge-fail">CISA KEV</span>';
             }
@@ -226,9 +341,11 @@ final class ExecutiveReportGenerator
                 }
                 $cveHtml = '<div class="cve-list">' . implode(' ', $cveTokens) . '</div>';
             }
-            $exposure = $finding->getExposureDays() !== null
+            $published = $this->renderUtcDay($finding->getPublishedAt());
+            $firstObserved = $this->renderUtcDay($finding->getFirstExposedAt());
+            $duration = $finding->getExposureDays() !== null
                 ? sprintf('%d day(s)', $finding->getExposureDays())
-                : '—';
+                : ($finding->hasObservationGap() ? 'Unknown (observation gap)' : 'Unknown');
 
             $remediationNote = strtoupper($finding->getRemediationStatus()) === 'MITIGATION_ONLY'
                 ? 'Apply layered defensive mitigations until vendor releases an official fix.'
@@ -239,14 +356,16 @@ final class ExecutiveReportGenerator
                         : 'Coordinate remediation per official vendor bulletin.'));
 
             $rows[] = '            <tr>' . "\n"
-                . '              <td class="advisory-cell"><strong class="advisory-id">' . $this->e($this->sanitizeDynamicText($finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId())) . '</strong>' . $cveHtml . '</td>' . "\n"
-                . '              <td><div>' . $this->e($this->sanitizeDynamicText($finding->getTitle())) . '</div>'
+                . '              <td data-label="Advisory / CVE" class="advisory-cell"><strong class="advisory-id">' . $this->e($this->sanitizeDynamicText($finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId())) . '</strong>' . $cveHtml . '</td>' . "\n"
+                . '              <td data-label="Description"><div>' . $this->e($this->sanitizeDynamicText($finding->getTitle())) . '</div>'
                 . ($flags !== [] ? '<div class="flag-row">' . implode(' ', $flags) . '</div>' : '')
                 . '</td>' . "\n"
-                . '              <td class="nowrap"><span class="badge ' . $severityClass . '">' . $this->e($finding->getSeverity()) . '</span></td>' . "\n"
-                . '              <td class="nowrap"><span class="badge ' . $statusClass . '">' . $this->e($this->formatStatusLabel($finding->getStatus())) . '</span></td>' . "\n"
-                . '              <td class="nowrap">' . $this->e($exposure) . '</td>' . "\n"
-                . '              <td>' . $this->e($this->sanitizeDynamicText($remediationNote)) . '</td>' . "\n"
+                . '              <td data-label="Severity" class="nowrap"><span class="badge ' . $severityClass . '">' . $this->e($finding->getSeverity()) . '</span></td>' . "\n"
+                . '              <td data-label="Status" class="nowrap"><span class="badge ' . $statusClass . '">' . $this->e($this->formatStatusLabel($finding->getStatus())) . '</span></td>' . "\n"
+                . '              <td data-label="Timing"><div>Public advisory date: ' . $published . '</div>'
+                . '<div>First observed locally: ' . $firstObserved . '</div>'
+                . '<div>Local duration: ' . $this->e($duration) . '</div></td>' . "\n"
+                . '              <td data-label="Guidance">' . $this->e($this->sanitizeDynamicText($remediationNote)) . '</td>' . "\n"
                 . '            </tr>';
         }
 
@@ -258,7 +377,7 @@ final class ExecutiveReportGenerator
             . '                <th scope="col">Description &amp; Risk Signals</th>' . "\n"
             . '                <th scope="col">Severity</th>' . "\n"
             . '                <th scope="col">Status</th>' . "\n"
-            . '                <th scope="col">Exposure</th>' . "\n"
+            . '                <th scope="col">Timing</th>' . "\n"
             . '                <th scope="col">Guidance</th>' . "\n"
             . '              </tr>' . "\n"
             . '            </thead>' . "\n"
@@ -287,10 +406,10 @@ final class ExecutiveReportGenerator
             };
 
             $rows[] = '            <tr>' . "\n"
-                . '              <td><strong>' . $this->e($this->sanitizeDynamicText($result->getTitle())) . '</strong><br><span class="muted">' . $this->e($this->sanitizeDynamicText($result->getPciReference())) . '</span></td>' . "\n"
-                . '              <td class="nowrap"><span class="badge ' . $badgeClass . '">' . $this->e($result->getStatus()) . '</span></td>' . "\n"
-                . '              <td>' . $this->e($this->sanitizeDynamicText($result->getSummary())) . '</td>' . "\n"
-                . '              <td>' . $this->e($this->sanitizeDynamicText($result->getRemediation())) . '</td>' . "\n"
+                . '              <td data-label="Control"><strong>' . $this->e($this->sanitizeDynamicText($result->getTitle())) . '</strong><br><span class="muted">' . $this->e($this->sanitizeDynamicText($result->getPciReference())) . '</span></td>' . "\n"
+                . '              <td data-label="Result" class="nowrap"><span class="badge ' . $badgeClass . '">' . $this->e($result->getStatus()) . '</span></td>' . "\n"
+                . '              <td data-label="Observed state">' . $this->e($this->sanitizeDynamicText($result->getSummary())) . '</td>' . "\n"
+                . '              <td data-label="Recommended action">' . $this->e($this->sanitizeDynamicText($result->getRemediation())) . '</td>' . "\n"
                 . '            </tr>';
         }
 
@@ -322,7 +441,12 @@ final class ExecutiveReportGenerator
 
         $items = [];
         foreach ($errors as $error) {
-            $items[] = '        <li>' . $this->e($this->sanitizeDynamicText($error)) . '</li>';
+            $text = $this->e($this->sanitizeDynamicText($error));
+            $items[] = '        <li>' . preg_replace(
+                '/\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))\b/',
+                '<time class="nowrap">$1</time>',
+                $text
+            ) . '</li>';
         }
 
         return '    <section class="warning-box">' . "\n"
@@ -341,6 +465,20 @@ final class ExecutiveReportGenerator
             'adobe-commerce', 'adobe_commerce', 'adobe-commerce-cloud', 'adobe_commerce_cloud' => 'Adobe Commerce',
             default => 'Magento Platform',
         };
+    }
+
+    private function renderUtcDay(?string $date): string
+    {
+        if (!$date || !preg_match('/^\d{4}-\d{2}-\d{2}(?:T|$)/', $date)) {
+            return 'Unknown';
+        }
+        try {
+            $utc = new \DateTimeZone('UTC');
+            $day = (new \DateTimeImmutable($date, $utc))->setTimezone($utc)->format('Y-m-d');
+            return '<time class="nowrap">' . $this->e($day) . '</time>';
+        } catch (\Exception) {
+            return 'Unknown';
+        }
     }
 
     private function formatUtcDateTime(string $isoTimestamp): string
@@ -481,6 +619,8 @@ h2 {
   font-size: 13px;
 }
 .header-meta {
+  flex: 0 0 auto;
+  max-width: 100%;
   min-width: 280px;
   background: var(--surface-alt);
   border: 1px solid var(--border);
@@ -489,13 +629,14 @@ h2 {
 }
 .meta-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
   padding: 3px 0;
   font-size: 12px;
 }
-.meta-row span:first-child { color: var(--ink-muted); }
+.meta-row > span:first-child { color: var(--ink-muted); white-space: nowrap; }
 .status-banner {
   display: flex;
   align-items: center;
@@ -616,10 +757,10 @@ h2 {
 .badge-neutral { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
 .empty-state {
   padding: 16px;
-  background: var(--pass-bg);
-  border: 1px solid #a7f3d0;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
   border-radius: 6px;
-  color: var(--pass);
+  color: var(--ink-muted);
   font-weight: 600;
 }
 .report-footer {
@@ -630,14 +771,65 @@ h2 {
   color: var(--ink-muted);
 }
 .report-footer p { margin: 4px 0; }
-@media (max-width: 760px) {
-  .report-header { flex-direction: column; }
-  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body { overflow-wrap: anywhere; }
+.data-table :is(th, td, .badge, .advisory-id, .cve-token) { white-space: normal; }
+.advisory-id, .data-table .badge { max-width: 100%; }
+.data-table td[data-label="Severity"] .badge { overflow-wrap: normal; }
+time.nowrap { white-space: nowrap; }
+@media screen and (max-width: 860px) {
+  body { padding: 8px; }
+  .report-shell { padding: 18px 14px; }
+  .report-header, .status-banner { flex-direction: column; align-items: stretch; gap: 12px; }
+  .status-pill { align-self: flex-start; }
+  .header-meta { min-width: 0; }
+  .meta-row, .badge-group { flex-wrap: wrap; gap: 4px 10px; }
+  .nowrap { white-space: normal; }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kpi-card { padding: 10px; }
+  .kpi-value { font-size: 19px; }
+  .data-table, .data-table tbody, .data-table tr { display: block; }
+  .data-table thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  .data-table tr { padding: 10px 0; border-top: 1px solid var(--border); }
+  .data-table td {
+    display: grid;
+    grid-template-columns: 35% minmax(0, 1fr);
+    gap: 2px 8px;
+    justify-items: start;
+    border: 0;
+    padding: 4px 0;
+  }
+  .data-table td::before { content: attr(data-label); color: var(--ink-muted); font-weight: 600; }
+  .data-table td > * { grid-column: 2; }
+  .data-table td br { display: none; }
 }
 @media print {
-  body { background: #ffffff; padding: 0; font-size: 11px; }
+  body { background: #ffffff; padding: 0; font-size: 11px; line-height: 1.35; }
   .report-shell { border: none; border-radius: 0; padding: 0; max-width: none; }
+  .report-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 268px;
+    gap: 12px;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+  }
+  .header-meta { min-width: 0; padding: 6px 10px; }
+  .meta-row { gap: 4px; font-size: 11px; }
+  h1 { font-size: 18px; }
+  .subtitle { font-size: 11px; }
+  .status-banner, .warning-box { padding: 8px 12px; margin-bottom: 12px; }
+  .kpi-grid { margin-bottom: 12px; }
+  .kpi-card, .empty-state { padding: 8px; }
+  .report-section { margin-top: 14px; }
+  .report-section p, .report-section ul { margin-block: 6px; }
+  .report-footer { margin-top: 12px; padding-top: 8px; break-inside: avoid; }
   .table-wrap { overflow: visible; }
+  .data-table { font-size: 10px; }
+  .data-table th { overflow-wrap: normal; }
+  .data-table th, .data-table td { padding: 6px 4px; }
+  .data-table .badge { font-size: 9px; padding: 2px 4px; }
+  .meta-row, .badge-group { flex-wrap: wrap; }
+  .nowrap { white-space: normal; }
+  h2, .section-intro { break-after: avoid; }
   .print-hint { display: none; }
   .data-table th { background: #1e293b !important; color: #ffffff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .badge, .status-banner, .status-pill, .kpi-card, .report-brand-mark { -webkit-print-color-adjust: exact; print-color-adjust: exact; }

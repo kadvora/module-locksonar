@@ -30,12 +30,20 @@ class Brief extends Action implements HttpGetActionInterface
     public function execute(): ResultInterface
     {
         $result = $this->resultRawFactory->create();
-        $snapshot = $this->stateStorage->getLastSnapshot();
+        $readFailed = false;
+        try {
+            $snapshot = $this->stateStorage->getLastSnapshot();
+        } catch (\Kadvora\LockSonar\Model\Feed\StateStorageException) {
+            $snapshot = null;
+            $readFailed = true;
+        }
         if ($snapshot === null) {
-            $result->setHttpResponseCode(404);
+            $result->setHttpResponseCode($readFailed ? 500 : 404);
             $result->setHeader('Content-Type', 'text/plain; charset=UTF-8', true);
             $result->setHeader('X-Content-Type-Options', 'nosniff', true);
-            $result->setContents('No LockSonar scan snapshot is available yet. Run a passive scan first.');
+            $result->setContents($readFailed
+                ? 'Unable to read the saved assessment. Check the LockSonar log.'
+                : 'No LockSonar scan snapshot is available yet. Run a passive scan first.');
             return $result;
         }
 

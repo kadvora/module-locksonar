@@ -88,14 +88,15 @@ final class RunTest extends TestCase
                 new PostureResult('deploy_mode', 'Deploy Mode', PostureResult::STATUS_PASS, 'PCI 6.4', 'OK', 'None'),
                 new PostureResult('csp', 'CSP', PostureResult::STATUS_FAIL, 'PCI 6.4.3', 'Fail', 'Enable'),
             ],
-            errors: []
+            errors: [],
+            coverageIssues: ['Unknown platform or no matching core branch rule.']
         );
 
         $scanRunner = $this->createMock(ScanRunnerInterface::class);
         $scanRunner->expects(self::once())->method('run')->with(false)->willReturn($snapshot);
 
         $viewModel = self::createStub(DashboardViewModel::class);
-        $viewModel->method('formatUtcDateTime')->willReturn('2026-12-16 12:30 UTC');
+        $viewModel->method('getSnapshotLabel')->willReturn('Last assessment 2026-12-16 12:30 UTC');
 
         $block = $this->createMock(Template::class);
         $block->expects(self::once())->method('toHtml')->willReturn('<section class="ls-kpi-grid">Updated</section>');
@@ -136,7 +137,7 @@ final class RunTest extends TestCase
 
         self::assertSame($jsonResult, $result);
         self::assertTrue($capturedPayload['success'] ?? false);
-        self::assertSame('Last snapshot: 2026-12-16 12:30 UTC', $capturedPayload['last_snapshot_label'] ?? null);
+        self::assertSame('Last assessment 2026-12-16 12:30 UTC', $capturedPayload['last_snapshot_label'] ?? null);
         self::assertSame('<section class="ls-kpi-grid">Updated</section>', $capturedPayload['dashboard_html'] ?? null);
         self::assertSame(1, $capturedPayload['active_exposures'] ?? null);
         self::assertSame(1, $capturedPayload['mitigated_count'] ?? null);
@@ -144,6 +145,33 @@ final class RunTest extends TestCase
         self::assertSame(1, $capturedPayload['posture_pass'] ?? null);
         self::assertSame(2, $capturedPayload['posture_total'] ?? null);
         self::assertTrue($capturedPayload['signature_valid'] ?? false);
+        self::assertSame('partial', $capturedPayload['coverage']['status']);
+        self::assertSame('CRITICAL_EXPOSURE', $capturedPayload['overall_status']);
+        self::assertNull($capturedPayload['failed_attempt_at']);
+    }
+
+    public function testStorageFailureDoesNotReturnDashboardOrInternalDetail(): void
+    {
+        $context = $this->createStub(Context::class);
+        $context->method('getRequest')->willReturn($this->createStub(RequestInterface::class));
+        $response = $this->createMock(Json::class);
+        $response->expects(self::once())->method('setHttpResponseCode')->with(500);
+        $response->expects(self::once())->method('setData')->with(self::callback(
+            static fn (array $body): bool => $body['success'] === false && $body['status'] === 'STATE_ERROR'
+                && !isset($body['dashboard_html']) && !str_contains($body['message'], 'internal detail')
+        ))->willReturnSelf();
+        $factory = $this->createStub(JsonFactory::class);
+        $factory->method('create')->willReturn($response);
+        $validator = $this->createStub(FormKeyValidator::class);
+        $validator->method('validate')->willReturn(true);
+        $runner = $this->createStub(ScanRunnerInterface::class);
+        $runner->method('run')->willThrowException(
+            new \Kadvora\LockSonar\Model\Feed\StateStorageException('internal detail')
+        );
+        (new Run(
+            $context, $factory, $validator, $runner, $this->createStub(LayoutFactory::class),
+            $this->createStub(DashboardViewModel::class), $this->createStub(LoggerInterface::class)
+        ))->execute();
     }
 
     public function testExecuteRejectsInvalidFormKeyWith403(): void

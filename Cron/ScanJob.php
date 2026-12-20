@@ -55,6 +55,8 @@ class ScanJob
                     count($snapshot->getFindings())
                 )
             );
+        } catch (\Kadvora\LockSonar\Model\Detector\ScanInProgress) {
+            $this->logger->info('[LockSonar] Cron skipped because a scan is already running.');
         } catch (\Throwable $exception) {
             $this->logger->error(
                 '[LockSonar] Scheduled scan encountered an unexpected error: '
@@ -74,13 +76,13 @@ class ScanJob
             return true;
         }
 
-        $rawScannedAt = trim($lastSnapshot->getScannedAt());
-        if ($rawScannedAt === '') {
+        $rawAttemptAt = trim($lastSnapshot->getFailedAttemptAt() ?? $lastSnapshot->getScannedAt());
+        if ($rawAttemptAt === '') {
             return true;
         }
 
         try {
-            $lastScannedAt = (new \DateTimeImmutable($rawScannedAt))->setTimezone(new \DateTimeZone('UTC'));
+            $lastAttemptAt = (new \DateTimeImmutable($rawAttemptAt))->setTimezone(new \DateTimeZone('UTC'));
         } catch (\Throwable) {
             return true;
         }
@@ -91,16 +93,16 @@ class ScanJob
         $frequency = $this->configProvider->getCronFrequency();
         $intervalSeconds = $this->resolveIntervalSeconds($frequency);
         $thresholdSeconds = max(0, $intervalSeconds - self::CRON_GRACE_SECONDS);
-        $elapsedSeconds = $nowUtc->getTimestamp() - $lastScannedAt->getTimestamp();
+        $elapsedSeconds = $nowUtc->getTimestamp() - $lastAttemptAt->getTimestamp();
 
         if ($elapsedSeconds < $thresholdSeconds) {
             $this->logger->debug(
                 sprintf(
-                    '[LockSonar] Scheduled scan skipped by cron_frequency=%s: elapsed=%ds threshold=%ds last_scanned_at=%s',
+                    '[LockSonar] Scheduled scan skipped by cron_frequency=%s: elapsed=%ds threshold=%ds last_attempt_at=%s',
                     $frequency,
                     $elapsedSeconds,
                     $thresholdSeconds,
-                    $lastScannedAt->format(\DateTimeInterface::ATOM)
+                    $lastAttemptAt->format(\DateTimeInterface::ATOM)
                 )
             );
             return false;

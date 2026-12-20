@@ -5,38 +5,19 @@ namespace Kadvora\LockSonar\Model\Detector;
 
 class SemverMatcher
 {
-    /**
-     * Evaluates whether $version satisfies a semver range expression supporting
-     * <, <=, >, >=, =, ==, !=, ^, ~, comma/space AND constraints, and | / || OR clauses.
-     */
-    public function satisfies(string $version, string $range): bool
+    /** Null denotes an unorderable development branch or malformed constraint. */
+    public function satisfies(string $version, string $range): ?bool
     {
-        $cleanVersion = $this->cleanVersion($version);
-        $cleanRange = trim($range);
-
-        if ($cleanVersion === '' || $cleanRange === '') {
-            return false;
+        if (trim($range) === '' || !preg_match('/^v?\d/i', trim($version))
+            || preg_match('/(?:^|[.-])dev(?:$|[.+-])/i', $version)
+        ) {
+            return null;
         }
-
-        if ($cleanRange === '*') {
-            return true;
+        try {
+            return \Composer\Semver\Semver::satisfies(trim($version), trim($range));
+        } catch (\UnexpectedValueException) {
+            return null;
         }
-
-        $orClauses = preg_split('/\|\|?/', $cleanRange);
-        if (!is_array($orClauses)) {
-            return false;
-        }
-        foreach ($orClauses as $orClause) {
-            $clause = trim($orClause);
-            if ($clause === '') {
-                continue;
-            }
-            if ($this->satisfiesAndClause($cleanVersion, $clause)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
@@ -69,7 +50,7 @@ class SemverMatcher
 
         foreach ($orClauses as $orClause) {
             $clause = trim($orClause);
-            if ($clause === '' || !$this->satisfiesAndClause($cleanVersion, $clause)) {
+            if ($clause === '' || !$this->satisfies($cleanVersion, $clause)) {
                 continue;
             }
 
@@ -132,98 +113,6 @@ class SemverMatcher
         }
 
         return $a['stage_num'] <=> $b['stage_num'];
-    }
-
-    private function satisfiesAndClause(string $version, string $clause): bool
-    {
-        // Normalize spaces after operators (e.g. ">= 1.2.3" => ">=1.2.3")
-        $normalized = (string) preg_replace('/(<=|>=|!=|==|[<>^~=])\s+/', '$1', $clause);
-        $tokens = preg_split('/[\s,]+/', trim($normalized));
-        if (!is_array($tokens) || $tokens === []) {
-            return false;
-        }
-
-        foreach ($tokens as $token) {
-            $constraint = trim($token);
-            if ($constraint === '' || $constraint === '*') {
-                continue;
-            }
-
-            if (!$this->satisfiesSingleConstraint($version, $constraint)) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private function satisfiesSingleConstraint(string $version, string $constraint): bool
-    {
-        if (str_starts_with($constraint, '^')) {
-            return $this->satisfiesCaret($version, substr($constraint, 1));
-        }
-        if (str_starts_with($constraint, '~')) {
-            return $this->satisfiesTilde($version, substr($constraint, 1));
-        }
-
-        if (preg_match('/^(<=|>=|!=|==|<|>|=)(.+)$/', $constraint, $matches) === 1) {
-            $operator = $matches[1];
-            $target = $this->cleanVersion($matches[2]);
-            if ($target === '') {
-                return false;
-            }
-            $cmp = $this->compare($version, $target);
-
-            return match ($operator) {
-                '<' => $cmp < 0,
-                '<=' => $cmp <= 0,
-                '>' => $cmp > 0,
-                '>=' => $cmp >= 0,
-                '=', '==' => $cmp === 0,
-                default => $cmp !== 0,
-            };
-        }
-
-        return $this->compare($version, $this->cleanVersion($constraint)) === 0;
-    }
-
-    private function satisfiesCaret(string $version, string $base): bool
-    {
-        $parsed = $this->parseVersion($base);
-        $major = $parsed['core'][0] ?? 0;
-        $minor = $parsed['core'][1] ?? 0;
-        $patch = $parsed['core'][2] ?? 0;
-
-        if ($this->compare($version, $base) < 0) {
-            return false;
-        }
-
-        if ($major > 0) {
-            $upper = ($major + 1) . '.0.0';
-        } elseif ($minor > 0) {
-            $upper = '0.' . ($minor + 1) . '.0';
-        } else {
-            $upper = '0.0.' . ($patch + 1);
-        }
-
-        return $this->compare($version, $upper) < 0;
-    }
-
-    private function satisfiesTilde(string $version, string $base): bool
-    {
-        $parsed = $this->parseVersion($base);
-        $major = $parsed['core'][0] ?? 0;
-        $minor = $parsed['core'][1] ?? 0;
-
-        if ($this->compare($version, $base) < 0) {
-            return false;
-        }
-
-        $upper = count($parsed['core']) >= 2
-            ? $major . '.' . ($minor + 1) . '.0'
-            : ($major + 1) . '.0.0';
-
-        return $this->compare($version, $upper) < 0;
     }
 
     private function cleanVersion(string $version): string

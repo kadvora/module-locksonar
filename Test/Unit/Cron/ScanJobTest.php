@@ -139,6 +139,28 @@ final class ScanJobTest extends TestCase
         }
     }
 
+    public function testCadenceUsesFailedAttemptInsteadOfRetainedAssessmentDate(): void
+    {
+        $previous = $this->makeSnapshot('2026-12-10T12:00:00+00:00');
+        $failed = ScanSnapshot::failedAttempt(
+            '2026-12-16T12:00:00+00:00',
+            'Feed unavailable',
+            $previous->getEnvironment(),
+            $previous->getFeed(),
+            $previous
+        );
+        $storage = $this->createStub(StateStorageInterface::class);
+        $storage->method('getLastSnapshot')->willReturn($failed);
+        $job = new ScanJob(
+            $this->createConfigProvider(true, '6h'),
+            $this->createStub(ScanRunnerInterface::class),
+            $this->createMemoryLogger(),
+            $storage
+        );
+        self::assertFalse($job->isDue(new \DateTimeImmutable('2026-12-16T13:00:00+00:00')));
+        self::assertTrue($job->isDue(new \DateTimeImmutable('2026-12-16T18:00:00+00:00')));
+    }
+
     public function testRunsWhenLastSnapshotTimestampIsEmptyOrCorrupt(): void
     {
         $config = $this->createConfigProvider(true, '24h');

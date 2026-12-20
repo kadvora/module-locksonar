@@ -18,7 +18,8 @@ class PatchStatusRunner
     public function __construct(
         private readonly DirectoryList $directoryList,
         private readonly LoggerInterface $logger,
-        ?SecretRedactor $secretRedactor = null
+        ?SecretRedactor $secretRedactor = null,
+        private readonly int $timeoutSeconds = self::TIMEOUT_SECONDS
     ) {
         $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
     }
@@ -55,6 +56,9 @@ class PatchStatusRunner
         $command = $phpCli !== null
             ? [$phpCli, $realBinary, '--format=json']
             : [$realBinary, '--format=json'];
+        if (!function_exists('proc_open')) {
+            return $this->unavailable('Process execution unavailable.');
+        }
         $process = @proc_open($command, $descriptors, $pipes, $realRoot);
         if (!is_resource($process)) {
             $this->logger->warning('[LockSonar] Unable to start patch-status process.');
@@ -68,7 +72,7 @@ class PatchStatusRunner
         $stdout = '';
         $stderr = '';
         $stdoutOverflow = false;
-        $deadline = microtime(true) + self::TIMEOUT_SECONDS;
+        $deadline = microtime(true) + max(1, min(self::TIMEOUT_SECONDS, $this->timeoutSeconds));
         $timedOut = false;
 
         while (true) {
@@ -121,6 +125,9 @@ class PatchStatusRunner
         fclose($pipes[1]);
         fclose($pipes[2]);
         $exitCode = proc_close($process);
+        if ($exitCode === -1) {
+            $exitCode = $status['exitcode'];
+        }
 
         if ($stdoutOverflow) {
             $this->logger->warning('[LockSonar] patch-status output exceeded maximum allowed buffer.');
@@ -128,11 +135,11 @@ class PatchStatusRunner
         }
 
         if ($timedOut) {
-            $this->logger->warning('[LockSonar] patch-status timed out after 15 seconds.');
+            $this->logger->warning('[LockSonar] patch-status timed out.');
             return $this->unavailable('patch-status timed out.');
         }
 
-        if ($exitCode !== 0 && trim($stdout) === '') {
+        if ($exitCode !== 0) {
             $this->logger->warning(
                 '[LockSonar] patch-status exited non-zero: ' . $this->secretRedactor->redact(trim($stderr))
             );
@@ -161,29 +168,35 @@ class PatchStatusRunner
             return $this->unavailable('Invalid JSON output from patch-status.');
         }
 
-        if (!is_array($decoded)) {
+        if (!is_array($decoded) || ($decoded === [] && str_starts_with($trimmed, '{'))) {
             return $this->unavailable('Unexpected JSON structure from patch-status.');
         }
 
         $applied = [];
         $missing = [];
 
-        if (is_array($decoded['applied'] ?? null)) {
-            foreach ($decoded['applied'] as $item) {
-                if (is_string($item) && $item !== '') {
-                    $applied[] = strtoupper(trim($item));
-                } elseif (is_array($item) && is_string($item['id'] ?? null)) {
-                    $applied[] = strtoupper(trim($item['id']));
-                }
-            }
+        if (!array_is_list($decoded) && !array_intersect(['applied', 'missing', 'patches'], array_keys($decoded))) {
+            return $this->unavailable('Unsupported patch-status format.');
         }
-
-        if (is_array($decoded['missing'] ?? null)) {
-            foreach ($decoded['missing'] as $item) {
-                if (is_string($item) && $item !== '') {
-                    $missing[] = strtoupper(trim($item));
-                } elseif (is_array($item) && is_string($item['id'] ?? null)) {
-                    $missing[] = strtoupper(trim($item['id']));
+        foreach (['applied', 'missing', 'patches'] as $field) {
+            if (!array_key_exists($field, $decoded)) {
+                continue;
+            }
+            if (!is_array($decoded[$field]) || !array_is_list($decoded[$field])) {
+                return $this->unavailable('Invalid patch-status list.');
+            }
+            if ($field === 'patches') {
+                continue;
+            }
+            foreach ($decoded[$field] as $item) {
+                $id = is_array($item) ? ($item['id'] ?? null) : $item;
+                if (!is_string($id) || trim($id) === '') {
+                    return $this->unavailable('Invalid patch identifier.');
+                }
+                if ($field === 'applied') {
+                    $applied[] = strtoupper(trim($id));
+                } else {
+                    $missing[] = strtoupper(trim($id));
                 }
             }
         }
@@ -194,16 +207,19 @@ class PatchStatusRunner
 
         foreach ($entries as $entry) {
             if (!is_array($entry)) {
-                continue;
+                return $this->unavailable('Invalid patch record.');
             }
             $id = $entry['id'] ?? $entry['patch_id'] ?? $entry['name'] ?? null;
             if (!is_string($id) || trim($id) === '') {
-                continue;
+                return $this->unavailable('Missing patch identifier.');
             }
             $normalizedId = strtoupper(trim($id));
 
-            if (isset($entry['applied'])) {
-                if ((bool) $entry['applied']) {
+            if (array_key_exists('applied', $entry)) {
+                if (!is_bool($entry['applied'])) {
+                    return $this->unavailable('Ambiguous patch status.');
+                }
+                if ($entry['applied']) {
                     $applied[] = $normalizedId;
                 } else {
                     $missing[] = $normalizedId;
@@ -214,7 +230,11 @@ class PatchStatusRunner
                     $applied[] = $normalizedId;
                 } elseif (in_array($status, ['missing', 'not_applied', 'not applied', 'reverted'], true)) {
                     $missing[] = $normalizedId;
+                } else {
+                    return $this->unavailable('Unsupported patch status.');
                 }
+            } else {
+                return $this->unavailable('Missing patch status.');
             }
         }
 

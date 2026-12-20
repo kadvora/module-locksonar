@@ -55,12 +55,13 @@ class WebhookChannel implements NotificationChannelInterface
 
     public function send(ScanSnapshot $snapshot, string $eventType, string $recipientProfile): DeliveryResult
     {
+        $technical = strtolower(trim($recipientProfile)) !== MessageFormatter::PROFILE_EXECUTIVE;
         $payload = $this->messageFormatter->buildWebhookPayload(
             $snapshot,
             $eventType,
             $recipientProfile,
-            $this->configProvider->getStoreLabel(),
-            $this->configProvider->getBaseUrlHost()
+            $this->configProvider->getStoreLabel($technical),
+            $technical ? $this->configProvider->getBaseUrlHost() : ''
         );
 
         return $this->dispatchPayload($payload, $eventType);
@@ -68,10 +69,12 @@ class WebhookChannel implements NotificationChannelInterface
 
     public function sendTest(): DeliveryResult
     {
+        $profile = $this->getRecipientProfile();
+        $technical = $profile !== MessageFormatter::PROFILE_EXECUTIVE;
         $payload = $this->messageFormatter->buildTestWebhookPayload(
-            $this->configProvider->getStoreLabel(),
-            $this->configProvider->getBaseUrlHost(),
-            $this->getRecipientProfile()
+            $this->configProvider->getStoreLabel($technical),
+            $technical ? $this->configProvider->getBaseUrlHost() : '',
+            $profile
         );
 
         return $this->dispatchPayload($payload, DeliveryResult::EVENT_TEST_ALERT);
@@ -113,7 +116,7 @@ class WebhookChannel implements NotificationChannelInterface
         $headers = [
             'Content-Type' => 'application/json; charset=utf-8',
             'X-LockSonar-Event' => $eventType,
-            'X-LockSonar-Schema-Version' => MessageFormatter::SCHEMA_VERSION,
+            'X-LockSonar-Schema-Version' => (string) $payload['schema_version'],
         ];
 
         $hmacSecret = $this->configProvider->getWebhookHmacSecret();

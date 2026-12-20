@@ -5,16 +5,33 @@ namespace Kadvora\LockSonar\Test\Unit\Detector;
 
 use Kadvora\LockSonar\Api\Data\Finding;
 use Kadvora\LockSonar\Api\Data\ScanSnapshot;
-use Kadvora\LockSonar\Api\StateStorageInterface;
+use Kadvora\LockSonar\Api\Data\EnvironmentProfile;
+use Kadvora\LockSonar\Api\Data\FeedMetadata;
 use Kadvora\LockSonar\Model\Detector\ExposureWindowTracker;
 use PHPUnit\Framework\TestCase;
 
 final class ExposureWindowTrackerTest extends TestCase
 {
-    public function testTracksExposureWindowUsesActivelyExploitedSinceAndAttachesHygiene(): void
+    public function testObservesOtherFindingsWithoutAddingHygieneAndMarksFailedAttemptGap(): void
     {
-        $storage = new InMemoryStateStorage();
-        $tracker = new ExposureWindowTracker($storage);
+        $tracker = new ExposureWindowTracker();
+        $now = new \DateTimeImmutable('2026-02-01T00:00:00Z');
+        $finding = $this->makeFinding('CASE', false, null, []);
+        [$tracked] = $tracker->track([$finding], $now);
+        self::assertSame(0, $tracked[0]->getExposureDays());
+        self::assertSame([], $tracked[0]->getPostPatchHygieneSteps());
+        $snapshot = $this->snapshot($tracked);
+        $failed = ScanSnapshot::failedAttempt('2026-02-02', 'Offline', $snapshot->getEnvironment(),
+            $snapshot->getFeed(), new ScanSnapshot('2026-02-01', 'MAINTENANCE_NEEDED',
+                $snapshot->getEnvironment(), FeedMetadata::fromArray(['signature_valid' => true]), $tracked, []));
+        [$again] = $tracker->track([$finding], $now->modify('+3 days'), $failed);
+        self::assertSame($tracked[0]->getFirstExposedAt(), $again[0]->getFirstExposedAt());
+        self::assertTrue($again[0]->hasObservationGap());
+    }
+
+    public function testTracksExposureWindowSeparatesPublicAndLocalDatesAndAttachesHygiene(): void
+    {
+        $tracker = new ExposureWindowTracker();
 
         $finding = $this->makeFinding(
             id: 'APSB25-94',
@@ -24,25 +41,40 @@ final class ExposureWindowTrackerTest extends TestCase
         );
 
         $now = new \DateTimeImmutable('2025-10-15T12:00:00+00:00');
-        $tracked = $tracker->track([$finding], $now);
+        [$tracked] = $tracker->track([$finding], $now);
 
         self::assertCount(1, $tracked);
-        self::assertSame('2025-10-10T00:00:00+00:00', $tracked[0]->getFirstExposedAt());
-        self::assertSame(5, $tracked[0]->getExposureDays());
+        self::assertSame('2025-10-15T12:00:00+00:00', $tracked[0]->getFirstExposedAt());
+        self::assertSame(0, $tracked[0]->getExposureDays());
         self::assertTrue($tracked[0]->isPostPatchHygieneRequired());
         self::assertSame(['Rotate session keys and audit Admin users.'], $tracked[0]->getPostPatchHygieneSteps());
 
+        self::assertSame('2025-10-10T00:00:00+00:00', $tracked[0]->getActivelyExploitedSince());
+        self::assertSame('2025-10-15T12:00:00+00:00', $tracked[0]->toArray()['first_observed_at']);
         // Subsequent scan 3 days later preserves first_exposed_at and increments exposure_days
         $later = new \DateTimeImmutable('2025-10-18T12:00:00+00:00');
-        $trackedLater = $tracker->track([$finding], $later);
-        self::assertSame('2025-10-10T00:00:00+00:00', $trackedLater[0]->getFirstExposedAt());
-        self::assertSame(8, $trackedLater[0]->getExposureDays());
+        $previous = $this->snapshot($tracked);
+        [$trackedLater] = $tracker->track([$finding], $later, $previous);
+        self::assertSame('2025-10-15T12:00:00+00:00', $trackedLater[0]->getFirstExposedAt());
+        self::assertSame(3, $trackedLater[0]->getExposureDays());
+    }
+
+    public function testFuturePublicDateAndLegacyDataCannotEstablishLocalHistory(): void
+    {
+        $finding = $this->makeFinding('CASE', true, '2027-01-01', []);
+        $now = new \DateTimeImmutable('2026-01-01T00:00:00Z');
+        [$tracked] = (new ExposureWindowTracker())->track([$finding], $now);
+        self::assertSame(0, $tracked[0]->getExposureDays());
+        $legacy = $finding->toArray();
+        unset($legacy['first_observed_at']);
+        $legacy['first_exposed_at'] = '2025-01-01';
+        $legacy['exposure_days'] = 365;
+        self::assertNull(Finding::fromArray($legacy)->getExposureDays());
     }
 
     public function testAssignsDefaultHygieneStepsAndPrunesResolvedWindows(): void
     {
-        $storage = new InMemoryStateStorage();
-        $tracker = new ExposureWindowTracker($storage);
+        $tracker = new ExposureWindowTracker();
 
         $finding = $this->makeFinding(
             id: 'APSB26-01',
@@ -52,17 +84,44 @@ final class ExposureWindowTrackerTest extends TestCase
         );
 
         $t0 = new \DateTimeImmutable('2026-01-01T00:00:00+00:00');
-        $tracked = $tracker->track([$finding], $t0);
+        [$tracked] = $tracker->track([$finding], $t0);
 
         self::assertSame('2026-01-01T00:00:00+00:00', $tracked[0]->getFirstExposedAt());
         self::assertSame(0, $tracked[0]->getExposureDays());
         self::assertTrue($tracked[0]->isPostPatchHygieneRequired());
         self::assertNotEmpty($tracked[0]->getPostPatchHygieneSteps());
-        self::assertArrayHasKey('APSB26-01', $storage->getExposureWindows());
+        $previous = $this->snapshot($tracked);
+        self::assertArrayHasKey('APSB26-01', $previous->getExposureWindows());
 
         // When finding is gone (patched), exposure window is pruned
-        $tracker->track([], new \DateTimeImmutable('2026-01-02T00:00:00+00:00'));
-        self::assertSame([], $storage->getExposureWindows());
+        [$current, $pending] = $tracker->track([], new \DateTimeImmutable('2026-01-02T00:00:00+00:00'), $previous);
+        self::assertSame([], $current);
+        self::assertSame([], $pending);
+    }
+
+    public function testIncompleteDomainDoesNotPreserveResolvedObservationsInAnotherDomain(): void
+    {
+        $now = new \DateTimeImmutable('2026-01-02T00:00:00Z');
+        $tracker = new ExposureWindowTracker();
+        $core = $this->makeFinding('CORE', true, null, []);
+        $package = Finding::fromArray(['target_type' => 'third_party'] + $this->makeFinding('PACKAGE', true, null, [])->toArray());
+        [$both] = $tracker->track([$core, $package], $now);
+        $previous = $this->snapshot($both);
+        foreach (['core' => 'CORE', 'third_party' => 'PACKAGE'] as $domain => $id) {
+            [, $pending] = $tracker->track([], $now, $previous, [$domain]);
+            $key = $domain . ':' . $id;
+            self::assertSame([$key], array_keys($pending));
+            self::assertSame('2026-01-02T00:00:00+00:00', $pending[$key]['first']);
+        }
+    }
+
+    /** @param list<Finding> $findings */
+    private function snapshot(array $findings): ScanSnapshot
+    {
+        return new ScanSnapshot(
+            '2026-01-01', ScanSnapshot::STATUS_CRITICAL_EXPOSURE,
+            EnvironmentProfile::fromArray([]), FeedMetadata::fromArray([]), $findings, []
+        );
     }
 
     /**
@@ -100,70 +159,5 @@ final class ExposureWindowTrackerTest extends TestCase
             ['https://helpx.adobe.com/security/products/magento.html'],
             'branch-rule'
         );
-    }
-}
-
-final class InMemoryStateStorage implements StateStorageInterface
-{
-    private ?ScanSnapshot $snapshot = null;
-    private int $sequence = 0;
-
-    /** @var array<string, string> */
-    private array $exposureWindows = [];
-
-    /** @var array{admin_count: int, wildcard_integration_count: int, updated_at: string}|null */
-    private ?array $baseline = null;
-
-    /** @var array<string, mixed> */
-    private array $alertState = [];
-
-    public function getLastSnapshot(): ?ScanSnapshot
-    {
-        return $this->snapshot;
-    }
-
-    public function saveLastSnapshot(ScanSnapshot $snapshot): void
-    {
-        $this->snapshot = $snapshot;
-    }
-
-    public function getLastSequence(): int
-    {
-        return $this->sequence;
-    }
-
-    public function saveLastSequence(int $sequence, bool $allowReset = false): void
-    {
-        $this->sequence = $sequence;
-    }
-
-    public function getExposureWindows(): array
-    {
-        return $this->exposureWindows;
-    }
-
-    public function saveExposureWindows(array $windows): void
-    {
-        $this->exposureWindows = $windows;
-    }
-
-    public function getPrivilegedBaseline(): ?array
-    {
-        return $this->baseline;
-    }
-
-    public function savePrivilegedBaseline(array $baseline): void
-    {
-        $this->baseline = $baseline;
-    }
-
-    public function getAlertState(): array
-    {
-        return $this->alertState;
-    }
-
-    public function saveAlertState(array $state): void
-    {
-        $this->alertState = $state;
     }
 }

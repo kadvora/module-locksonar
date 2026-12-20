@@ -17,6 +17,8 @@ class FallbackParser
     /**
      * @return array{
      *     applied_identifiers: list<string>,
+     *     declared_identifiers: list<string>,
+     *     reverted_identifiers: list<string>,
      *     sources: array{
      *         composer_lock: list<string>,
      *         applied_patches_list: list<string>,
@@ -25,24 +27,25 @@ class FallbackParser
      *     }
      * }
      */
-    public function parse(?string $projectRoot = null): array
+    public function parse(?string $projectRoot = null, ?ComposerInventory $inventory = null): array
     {
         $root = rtrim($projectRoot ?? $this->directoryList->getRoot(), DIRECTORY_SEPARATOR);
 
-        $fromLock = $this->parseComposerLock($root);
-        $fromAppliedList = $this->parseAppliedPatchesList($root);
+        $fromLock = [];
+        foreach (ComposerInventory::forRoot($root, $inventory)->appliedPatchReferences as $reference) {
+            foreach ($this->extractPatchIds($reference) as $id) {
+                $fromLock[$id] = $id;
+            }
+        }
+        $fromLock = array_values($fromLock);
+        [$fromAppliedList, $reverted] = $this->parseAppliedPatchesList($root);
         $fromHotfixes = $this->parseHotfixesDirectory($root);
         $fromComposerJson = $this->parseComposerJson($root);
 
-        $merged = array_values(array_unique(array_merge(
-            $fromLock,
-            $fromAppliedList,
-            $fromHotfixes,
-            $fromComposerJson
-        )));
-
         return [
-            'applied_identifiers' => $merged,
+            'applied_identifiers' => array_values(array_unique(array_merge($fromLock, $fromAppliedList))),
+            'declared_identifiers' => array_values(array_unique(array_merge($fromHotfixes, $fromComposerJson))),
+            'reverted_identifiers' => $reverted,
             'sources' => [
                 'composer_lock' => $fromLock,
                 'applied_patches_list' => $fromAppliedList,
@@ -53,64 +56,18 @@ class FallbackParser
     }
 
     /**
-     * @return list<string>
-     */
-    private function parseComposerLock(string $root): array
-    {
-        $path = $root . DIRECTORY_SEPARATOR . 'composer.lock';
-        if (!is_file($path) || !is_readable($path)) {
-            return [];
-        }
-
-        $raw = file_get_contents($path);
-        if ($raw === false) {
-            return [];
-        }
-
-        try {
-            $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return [];
-        }
-
-        if (!is_array($decoded) || !is_array($decoded['packages'] ?? null)) {
-            return [];
-        }
-
-        $ids = [];
-        foreach ($decoded['packages'] as $package) {
-            if (!is_array($package)) {
-                continue;
-            }
-            $extra = $package['extra'] ?? null;
-            if (!is_array($extra) || !is_array($extra['patches_applied'] ?? null)) {
-                continue;
-            }
-            foreach ($extra['patches_applied'] as $description => $patchPath) {
-                $ids = array_merge(
-                    $ids,
-                    $this->extractPatchIds((string) $description),
-                    is_string($patchPath) ? $this->extractPatchIds($patchPath) : []
-                );
-            }
-        }
-
-        return array_values(array_unique($ids));
-    }
-
-    /**
-     * @return list<string>
+     * @return array{list<string>, list<string>}
      */
     private function parseAppliedPatchesList(string $root): array
     {
         $path = $root . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'etc' . DIRECTORY_SEPARATOR . 'applied.patches.list';
         if (!is_file($path) || !is_readable($path)) {
-            return [];
+            return [[], []];
         }
 
         $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
         if ($lines === false) {
-            return [];
+            return [[], []];
         }
 
         $stateById = [];
@@ -125,14 +82,10 @@ class FallbackParser
             }
         }
 
-        $active = [];
-        foreach ($stateById as $id => $isApplied) {
-            if ($isApplied) {
-                $active[] = $id;
-            }
-        }
-
-        return $active;
+        return [
+            array_keys(array_filter($stateById)),
+            array_keys(array_filter($stateById, static fn (bool $applied): bool => !$applied)),
+        ];
     }
 
     /**

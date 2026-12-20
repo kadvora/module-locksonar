@@ -41,19 +41,20 @@ class NotificationPool implements NotificationDispatcherInterface
      */
     public function dispatchSnapshot(ScanSnapshot $snapshot, ?\DateTimeImmutable $now = null): array
     {
-        $eventType = $this->deduplicator->determineEvent($snapshot, $now);
-        if ($eventType === AlertDeduplicator::EVENT_NONE) {
-            $this->deduplicator->syncResolvedState($snapshot);
-            return [];
+        // The scan lock encloses planning, transport and persistence of all receipts.
+        $now ??= new \DateTimeImmutable('now');
+        $enabledChannels = [];
+
+        foreach ($this->channels as $code => $channel) {
+            if ($channel->isEnabled()) {
+                $enabledChannels[] = $code;
+            }
         }
 
         $results = [];
-        $anySuccess = false;
-
-        foreach ($this->channels as $code => $channel) {
-            if (!$channel->isEnabled()) {
-                continue;
-            }
+        foreach ($this->deduplicator->planDeliveries($snapshot, $enabledChannels, $now) as $code => $eventType) {
+            $channel = $this->channels[$code];
+            $this->deduplicator->beginAttempt($eventType, $code, $now);
 
             try {
                 $result = $channel->send($snapshot, $eventType, $channel->getRecipientProfile());
@@ -77,7 +78,7 @@ class NotificationPool implements NotificationDispatcherInterface
 
             $results[$code] = $result;
             if ($result->isSuccess()) {
-                $anySuccess = true;
+                $this->deduplicator->acknowledgeAttempt($eventType, $code, $now);
             }
 
             $this->logger->info(
@@ -89,10 +90,6 @@ class NotificationPool implements NotificationDispatcherInterface
                     $result->getHttpStatus() !== null ? (string) $result->getHttpStatus() : 'n/a'
                 )
             );
-        }
-
-        if ($anySuccess) {
-            $this->deduplicator->recordEvent($snapshot, $eventType, $now);
         }
 
         return $results;
