@@ -171,7 +171,9 @@ final class TechnicalBriefGenerator
                     $lines[] = sprintf('- **CVSS / Priority:** %s', $cvssText);
                 }
                 $lines[] = sprintf('- **Detection Source:** `%s`', $finding->getDetectionSource());
-                if ($finding->getDetectionSource() === 'code-fingerprint') {
+                if ($finding->getDetectionSource() === 'branch-rule') {
+                    $lines[] = '- Patch status unverified. A version match alone cannot establish whether an isolated fix is present.';
+                } elseif ($finding->getDetectionSource() === 'code-fingerprint') {
                     $lines[] = '- **Code Fingerprint Discrepancy:** Expected post-patch code signature was not observed in target source files, overriding metadata-only indicators.';
                 }
                 if ($finding->getComposerPackage() !== null) {

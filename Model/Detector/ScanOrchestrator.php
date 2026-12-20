@@ -123,6 +123,7 @@ class ScanOrchestrator implements ScanRunnerInterface
         });
         $comparison = new AssessmentComparison();
         $indeterminateCore = false;
+        $unverifiedPatch = false;
         [$coreFindings, $matchedRules, $fileRules] = $this->evaluateCoreAdvisories(
             $coreAdvisories,
             $environment,
@@ -130,6 +131,7 @@ class ScanOrchestrator implements ScanRunnerInterface
             $patchStatus,
             $this->fallbackParser->parse($projectRoot, $inventory),
             $indeterminateCore,
+            $unverifiedPatch,
             $comparison
         );
         $thirdPartyAdvisories = is_array($payload['third_party_advisories'] ?? null)
@@ -147,6 +149,9 @@ class ScanOrchestrator implements ScanRunnerInterface
         $uncertainCore = $indeterminateCore;
         if ($indeterminateCore || $indeterminatePackage) {
             $issues[] = 'A version or constraint could not be evaluated.';
+        }
+        if ($unverifiedPatch) {
+            $issues[] = 'Patch records could not be verified against the required evidence.';
         }
         if ($environment->getPatchStatus() === 'failed') {
             $uncertainCore = true;
@@ -266,6 +271,7 @@ class ScanOrchestrator implements ScanRunnerInterface
         array $patchStatus,
         array $fallback,
         bool &$indeterminate,
+        bool &$unverifiedPatch,
         AssessmentComparison $comparison
     ): array {
         $findings = [];
@@ -318,17 +324,22 @@ class ScanOrchestrator implements ScanRunnerInterface
                 $pending = $this->hasAnyIdentifier($patchIdentifiers, $missing)
                     || $this->hasAnyIdentifier($patchIdentifiers, $reverted);
                 $intended = $this->hasAnyIdentifier($patchIdentifiers, $declared);
-                if ($applied && !$pending) {
+                if ($applied && !$pending && $patchStatus['error'] === null && $fileFingerprints === []) {
                     // A local declaration alone cannot certify a change.
-                    $proof = $this->hasAnyIdentifier($patchIdentifiers, $appliedFromPatchStatus)
-                        && $fileFingerprints === [] ? 'patch-status' : null;
+                    $proof = $this->hasAnyIdentifier($patchIdentifiers, $appliedFromPatchStatus) ? 'patch-status' : null;
+                    if ($proof === null) {
+                        $unverifiedPatch = true;
+                    }
                     $comparison->record('core', $id, $rule, $proof);
                     continue;
+                }
+                if ($fileFingerprints !== [] || ($applied && !$pending)) {
+                    $unverifiedPatch = true;
                 }
                 $detectionSource = match (true) {
                     $pending && ($applied || $intended) => 'patch-conflict',
                     $pending => 'patch-missing',
-                    $intended => 'patch-declared',
+                    $intended || $applied => 'patch-declared',
                     default => 'branch-rule',
                 };
             }

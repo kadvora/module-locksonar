@@ -7,7 +7,7 @@ use Magento\Framework\App\Filesystem\DirectoryList;
 
 class FallbackParser
 {
-    private const PATCH_ID_PATTERN = '/\b(?:ACSD|MDVA|MC|SUPEE|VULN|APSB|CVE|MAGETWO|MAGEOS)-\d+(?:-\d+)?\b/i';
+    private const PATCH_ID_PATTERN = '/(?<![A-Z0-9])(?:ACSD|MDVA|MC|SUPEE|VULN|APSB[0-9]{0,2}|CVE|MAGETWO|MAGEOS)-\d+(?:-\d+)?(?![A-Z0-9])/i';
 
     public function __construct(
         private readonly DirectoryList $directoryList
@@ -76,7 +76,7 @@ class FallbackParser
             if ($lineIds === []) {
                 continue;
             }
-            $isReverted = stripos($line, 'REVERTED') !== false;
+            $isReverted = preg_match('/(?:REVERTED|MISSING|NOT[ _-]+APPLIED|FAILED)/i', $line) === 1;
             foreach ($lineIds as $id) {
                 $stateById[$id] = !$isReverted;
             }

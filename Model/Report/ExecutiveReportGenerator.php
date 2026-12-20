@@ -318,7 +318,9 @@ final class ExecutiveReportGenerator
             if ($finding->isActivelyExploited()) {
                 $flags[] = '<span class="badge badge-fail">ACTIVELY EXPLOITED</span>';
             }
-            if ($finding->getDetectionSource() === 'patch-conflict') {
+            if ($finding->getDetectionSource() === 'branch-rule') {
+                $flags[] = '<span class="badge badge-warn">Version match · Patch status unverified</span>';
+            } elseif ($finding->getDetectionSource() === 'patch-conflict') {
                 $flags[] = '<span class="badge badge-warn">Conflicting patch records</span>';
             } elseif ($finding->getDetectionSource() === 'patch-declared') {
                 $flags[] = '<span class="badge badge-warn">Patch application unconfirmed</span>';

@@ -178,22 +178,48 @@ class PatchStatusRunner
         if (!array_is_list($decoded) && !array_intersect(['applied', 'missing', 'patches'], array_keys($decoded))) {
             return $this->unavailable('Unsupported patch-status format.');
         }
+        $lists = array_is_list($decoded) ? ['patches' => $decoded] : $decoded;
         foreach (['applied', 'missing', 'patches'] as $field) {
-            if (!array_key_exists($field, $decoded)) {
+            if (!array_key_exists($field, $lists)) {
                 continue;
             }
-            if (!is_array($decoded[$field]) || !array_is_list($decoded[$field])) {
+            if (!is_array($lists[$field]) || !array_is_list($lists[$field])) {
                 return $this->unavailable('Invalid patch-status list.');
             }
-            if ($field === 'patches') {
-                continue;
-            }
-            foreach ($decoded[$field] as $item) {
-                $id = is_array($item) ? ($item['id'] ?? null) : $item;
-                if (!is_string($id) || trim($id) === '') {
-                    return $this->unavailable('Invalid patch identifier.');
+            foreach ($lists[$field] as $entry) {
+                if (is_string($entry) && $field !== 'patches') {
+                    $entry = ['id' => $entry];
                 }
-                if ($field === 'applied') {
+                if (!is_array($entry)) {
+                    return $this->unavailable('Invalid patch record.');
+                }
+                $id = $entry['id'] ?? $entry['patch_id'] ?? $entry['name'] ?? null;
+                if (!is_string($id) || trim($id) === '') {
+                    return $this->unavailable('Missing patch identifier.');
+                }
+                $state = $field === 'patches' ? null : $field === 'applied';
+                if (array_key_exists('applied', $entry)) {
+                    if (!is_bool($entry['applied']) || ($state !== null && $state !== $entry['applied'])) {
+                        return $this->unavailable('Ambiguous patch status.');
+                    }
+                    $state = $entry['applied'];
+                }
+                if (array_key_exists('status', $entry)) {
+                    $value = is_string($entry['status']) ? strtolower(trim($entry['status'])) : '';
+                    $status = match ($value) {
+                        'applied', 'installed', 'patched', 'present' => true,
+                        'missing', 'not_applied', 'not applied', 'reverted' => false,
+                        default => null,
+                    };
+                    if ($status === null || ($state !== null && $status !== $state)) {
+                        return $this->unavailable('Ambiguous patch status.');
+                    }
+                    $state = $status;
+                }
+                if ($state === null) {
+                    return $this->unavailable('Missing patch status.');
+                }
+                if ($state) {
                     $applied[] = strtoupper(trim($id));
                 } else {
                     $missing[] = strtoupper(trim($id));
@@ -201,41 +227,8 @@ class PatchStatusRunner
             }
         }
 
-        $entries = is_array($decoded['patches'] ?? null)
-            ? $decoded['patches']
-            : (array_is_list($decoded) ? $decoded : []);
-
-        foreach ($entries as $entry) {
-            if (!is_array($entry)) {
-                return $this->unavailable('Invalid patch record.');
-            }
-            $id = $entry['id'] ?? $entry['patch_id'] ?? $entry['name'] ?? null;
-            if (!is_string($id) || trim($id) === '') {
-                return $this->unavailable('Missing patch identifier.');
-            }
-            $normalizedId = strtoupper(trim($id));
-
-            if (array_key_exists('applied', $entry)) {
-                if (!is_bool($entry['applied'])) {
-                    return $this->unavailable('Ambiguous patch status.');
-                }
-                if ($entry['applied']) {
-                    $applied[] = $normalizedId;
-                } else {
-                    $missing[] = $normalizedId;
-                }
-            } elseif (is_string($entry['status'] ?? null)) {
-                $status = strtolower(trim($entry['status']));
-                if (in_array($status, ['applied', 'installed', 'patched', 'present'], true)) {
-                    $applied[] = $normalizedId;
-                } elseif (in_array($status, ['missing', 'not_applied', 'not applied', 'reverted'], true)) {
-                    $missing[] = $normalizedId;
-                } else {
-                    return $this->unavailable('Unsupported patch status.');
-                }
-            } else {
-                return $this->unavailable('Missing patch status.');
-            }
+        if (array_intersect($applied, $missing) !== []) {
+            return $this->unavailable('Conflicting patch-status records.');
         }
 
         return [

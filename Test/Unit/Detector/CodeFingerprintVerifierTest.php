@@ -36,6 +36,9 @@ final class CodeFingerprintVerifierTest extends TestCase
         $relPath = 'vendor/magento/module-sample/Sample.php';
         file_put_contents($this->tempRoot . '/' . $relPath, "<?php\n// patched_guard_token\n");
 
+        self::assertNull($this->verifier->verifySingle(
+            $this->tempRoot, $relPath, CodeFingerprintVerifier::MATCH_CONTAINS_STRING, ''
+        ));
         self::assertTrue($this->verifier->verifySingle(
             $this->tempRoot,
             $relPath,

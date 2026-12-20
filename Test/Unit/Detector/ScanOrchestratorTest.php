@@ -51,6 +51,7 @@ final class ScanOrchestratorTest extends TestCase
     private array $applied = ['MC-1234'];
     private array $missing = [];
     private ?bool $fingerprint = null;
+    private array $fileRules = [];
     private int $dispatches = 0;
     private bool $adapterAvailable = true;
     private ?string $adapterError = null;
@@ -109,7 +110,7 @@ final class ScanOrchestratorTest extends TestCase
         $meta = new FeedMetadata('1', 'fixture', '2026-01-01', 1, !$this->offline, $this->stale, '2026-01-02');
         $payload = ['advisories' => [[
             'id' => 'CASE-1', 'severity' => 'CRITICAL', 'threat_intel' => ['actively_exploited' => true],
-            'branch_rules' => [['branch' => '2.4.9', 'patch_identifiers' => [$this->patchId]]],
+            'branch_rules' => [['branch' => '2.4.9', 'patch_identifiers' => [$this->patchId], 'file_fingerprints' => $this->fileRules]],
         ]]];
         $payload['third_party_advisories'] = $this->extensions;
         if ($this->reject === StateStorage::FLAG_LAST_SEQUENCE) {
@@ -972,6 +973,64 @@ final class ScanOrchestratorTest extends TestCase
         $this->offline = true;
         self::assertSame($measured, $this->scan()->getCoverage()['evidence']);
         self::assertSame($measured, $this->storage->getLastSnapshot()->getCoverage()['evidence']);
+    }
+
+    public function testContradictoryAdapterRecordsInvalidateTheWholeResponse(): void
+    {
+        $runner = new PatchStatusRunner($this->createStub(DirectoryList::class), new NullLogger());
+        foreach ([
+            '{"patches":[{"id":"A","applied":true,"status":"missing"}]}',
+            '{"applied":[{"id":"A","applied":false}]}',
+            '{"applied":[{"id":"A","status":"reverted"}]}',
+            '{"applied":["A","B"],"missing":["a"]}',
+        ] as $raw) {
+            $result = $runner->parseJsonOutput($raw);
+            self::assertFalse($result['available']);
+            self::assertSame([], $result['applied']);
+        }
+        self::assertSame(['A'], $runner->parseJsonOutput(
+            '{"patches":[{"id":"a","applied":true,"status":"installed"}]}'
+        )['applied']);
+    }
+
+    public function testMissingRequiredFileCannotBeReplacedByAdapterEvidence(): void
+    {
+        $this->fileRules = [['relative_path' => 'vendor/acme/Guard.php', 'match_type' => 'sha256',
+            'expected_value' => str_repeat('a', 64)]];
+        $this->fingerprint = false;
+        self::assertCount(1, $this->scan()->getFindings());
+        $this->fingerprint = null;
+        $partial = $this->scan();
+        self::assertSame('partial', $partial->getCoverage()['status']);
+        self::assertCount(1, $partial->getFindings());
+        self::assertNotSame('verified_absent', $partial->getComparison()['rows'][0]['change'] ?? null);
+        $this->fingerprint = true;
+        self::assertSame('verified_absent', $this->scan()->getComparison()['rows'][0]['change'] ?? null);
+    }
+
+    public function testFallbackAloneCannotEstablishProtectionEvenOnFirstScan(): void
+    {
+        $this->applied = [];
+        $this->writeLock('2.4.9', ['patches_applied' => ['MC-1234' => 'x']]);
+        $snapshot = $this->scan();
+        self::assertSame('partial', $snapshot->getCoverage()['status']);
+        self::assertSame('MAINTENANCE_NEEDED', $snapshot->getOverallStatus());
+        $this->adapterAvailable = false;
+        $this->adapterError = 'Adapter failed';
+        self::assertCount(1, $this->scan()->getFindings());
+    }
+
+    public function testNegativeFallbackEntriesAndAdobeIdentifiers(): void
+    {
+        $this->applied = [];
+        $list = $this->root . '/app/etc/applied.patches.list';
+        foreach (['MC-1234 | NOT APPLIED', 'MC-1234 | MISSING', 'MC-1234_v1.patch | REVERTED'] as $entry) {
+            file_put_contents($list, $entry);
+            self::assertSame('patch-missing', $this->scan()->getFindings()[0]->getDetectionSource());
+        }
+        $this->patchId = 'APSB25-88';
+        file_put_contents($list, 'APSB25-88 | REVERTED');
+        self::assertSame('patch-missing', $this->scan()->getFindings()[0]->getDetectionSource());
     }
 
     public function testDeclarationDoesNotOverrideMissingPatch(): void

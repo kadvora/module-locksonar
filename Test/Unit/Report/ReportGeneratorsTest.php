@@ -184,6 +184,13 @@ final class ReportGeneratorsTest extends TestCase
         }
     }
 
+    public function testVersionMatchDoesNotCertifyPatchAbsence(): void
+    {
+        $snapshot = $this->createRichSnapshot();
+        self::assertStringContainsString("Patch status unverified", (new ExecutiveReportGenerator())->generateHtml($snapshot));
+        self::assertStringContainsString("Patch status unverified", (new TechnicalBriefGenerator())->generateMarkdown($snapshot));
+    }
+
     public function testReportsShowPublicAndLocalDatesWithUnknownValuesAndGaps(): void
     {
         $snapshot = $this->createRichSnapshot();

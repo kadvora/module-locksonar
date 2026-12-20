@@ -55,6 +55,9 @@ class CodeFingerprintVerifier
         string $matchType,
         string $expectedValue
     ): ?bool {
+        if (trim($expectedValue) === '') {
+            return null;
+        }
         $resolvedPath = $this->resolveSafePath($projectRoot, $relativePath);
         if ($resolvedPath === null) {
             return null;

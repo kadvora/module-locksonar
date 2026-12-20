@@ -340,7 +340,7 @@ class DashboardViewModel implements ArgumentInterface
             'patch-declared' => 'Patch declared, application unconfirmed',
             'patch-missing' => 'Patch reported missing or reverted',
             'patch-status' => 'Adobe patch-status',
-            'branch-rule' => 'Version & Branch Rule',
+            'branch-rule' => 'Version match · Patch status unverified',
             'third-party-composer-lock' => 'Composer Lockfile',
             'third-party-module-metadata' => 'Module Registry',
             default => 'Security Feed',

@@ -415,6 +415,9 @@ class MessageFormatter
                     $finding->getTitle(),
                     $flagText
                 );
+                if ($finding->getDetectionSource() === 'branch-rule') {
+                    $lines[] = '  Version match · Patch status unverified';
+                }
                 $lines[] = '  CVEs: ' . $cves;
                 $lines[] = '  Components: ' . $this->describeComponents($finding);
                 $lines[] = sprintf(
@@ -615,6 +618,7 @@ class MessageFormatter
                 $chunks[] = '<div style="font-weight:bold;font-size:14px;">'
                     . '#' . $finding->getSequenceOrder() . ' [' . $this->escapeHtml(strtoupper($finding->getSeverity())) . '] '
                     . $this->escapeHtml($finding->getAdvisoryId()) . ' &mdash; ' . $this->escapeHtml($finding->getTitle())
+                    . ($finding->getDetectionSource() === 'branch-rule' ? ' (Patch status unverified)' : '')
                     . ($finding->isActivelyExploited() ? ' <span style="color:#dc2626;">(ACTIVELY EXPLOITED)</span>' : '')
                     . '</div>';
                 $chunks[] = '<div style="font-size:12px;color:#374151;margin-top:6px;">'
