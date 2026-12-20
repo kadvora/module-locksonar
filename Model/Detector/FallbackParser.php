@@ -72,13 +72,25 @@ class FallbackParser
 
         $stateById = [];
         foreach ($lines as $line) {
-            $lineIds = $this->extractPatchIds($line);
-            if ($lineIds === []) {
-                continue;
-            }
-            $isReverted = preg_match('/(?:REVERTED|MISSING|NOT[ _-]+APPLIED|FAILED)/i', $line) === 1;
-            foreach ($lineIds as $id) {
-                $stateById[$id] = !$isReverted;
+            foreach (explode(',', $line) as $record) {
+                $ids = $this->extractPatchIds($record);
+                if ($ids === []) {
+                    continue;
+                }
+                $negative = preg_match('/(?:REVERTED|MISSING|NOT[ _-]+APPLIED|FAILED)/i', $record) === 1;
+                // Accept the legacy bare ID or an explicit terminal status.
+                // A later unknown state invalidates any earlier positive entry.
+                foreach ($ids as $id) {
+                    if ($negative) {
+                        $stateById[$id] = false;
+                    } elseif (count($ids) === 1 && (strtoupper(trim($record)) === $id
+                        || preg_match('/(?:^|[|\\s])APPLIED\\s*$/iD', $record) === 1)
+                    ) {
+                        $stateById[$id] = true;
+                    } else {
+                        unset($stateById[$id]);
+                    }
+                }
             }
         }
 

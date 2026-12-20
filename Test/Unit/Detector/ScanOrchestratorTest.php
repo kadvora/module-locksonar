@@ -1033,6 +1033,21 @@ final class ScanOrchestratorTest extends TestCase
         self::assertSame('patch-missing', $this->scan()->getFindings()[0]->getDetectionSource());
     }
 
+    public function testUnknownAndMixedPatchLogRecordsCannotHideAFinding(): void
+    {
+        $this->applied = [];
+        $this->patchId = 'APSB25-88';
+        $list = $this->root . '/app/etc/applied.patches.list';
+        foreach (['SKIPPED', 'PENDING', 'unknown', 'not-applied'] as $label) {
+            file_put_contents($list, "APSB25-88 | APPLIED\nAPSB25-88 | $label\n");
+            self::assertCount(1, $this->scan()->getFindings(), $label);
+        }
+        file_put_contents($list, 'ACSD-12345 APPLIED, APSB25-88 FAILED');
+        self::assertSame('patch-missing', $this->scan()->getFindings()[0]->getDetectionSource());
+        $this->patchId = 'ACSD-12345';
+        self::assertSame('MAINTENANCE_NEEDED', $this->scan()->getOverallStatus());
+    }
+
     public function testDeclarationDoesNotOverrideMissingPatch(): void
     {
         $this->applied = [];
