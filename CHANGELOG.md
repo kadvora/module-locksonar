@@ -1,13 +1,24 @@
 # LockSonar release notes
 
-## Unreleased · RC1 preparation since v1.0.1
+## v2.0.0-beta.1 · First public beta
 
-The candidate is for internal evaluation. The version used by the local Composer fixture is synthetic. No public release number has been assigned.
+Test in a disposable Magento Open Source 2.4.8 or 2.4.9 installation on PHP 8.4 with synthetic data. Use desktop Admin. [Install the beta and review your first result](OPERATIONS.md#try-the-beta) or [explore the simulated demo](https://kadvora.github.io/locksonar/).
 
-- A failed refresh retains the last assessment and shows the failed attempt separately. Legacy data with insufficient evidence can show partial or unknown coverage.
-- Local comparison now distinguishes newly listed, still present, verified absent and unchecked observations. Changes are visible in Admin, CLI and reports. The previous summary expires after 30 days and can be cleared independently.
-- For oversized summaries the dashboard, table and reports explain the 128 KiB limit. CLI JSON adds `comparison_unavailable_reason` with value `size_limit` in that case. No rows are truncated. Two Admin comparison notices have Spanish translations. Reports remain in English.
-- Observation and receipt matching distinguishes core and extension IDs. Ambiguous historic delivery records can cause one fresh alert. Check the [migration details](COMPATIBILITY.md#observation-identity-and-upgrades-phase-45).
-- Executive webhook and relay receivers need schema 2.0 support. The technical webhook retains schema 1.0. Review [outbound fields and retry behavior](COMPATIBILITY.md#data-and-delivery) before enabling channels.
+### Before upgrading from v1.0.1
 
-Follow the [operator guide](OPERATIONS.md) for installation, upgrade checks and recovery. The integrated browser rehearsal used synthetic accounts with pre-enrolled TOTP on Magento Open Source 2.4.8 and 2.4.9 and Mage-OS 4.2.0. The desktop Admin shell retains its minimum width. Confirm feed freshness, remote distribution, account policies and the target environment before considering production.
+**Breaking change.** Executive webhooks and executive Cloud Relay messages use schema `2.0`. The webhook now limits store context to the label and omits the detailed findings, posture alerts, host and platform versions. The technical profile retains schema `1.0`. Check the `X-LockSonar-Schema-Version` header and [receiver requirements](COMPATIBILITY.md#data-and-delivery). Relay routing fields still apply.
+
+Pause scans and outbound delivery before upgrading. Keep the prior package, lock and state together. Check the last assessment and the highest accepted catalog sequence before resuming. Ambiguous historic receipts can trigger one fresh alert. See [migration details](COMPATIBILITY.md#observation-identity-and-upgrades-phase-45) and [recovery](OPERATIONS.md#recover-after-an-unsuccessful-upgrade).
+
+### What changed
+
+- Failed refreshes show the latest attempt separately from the retained assessment. Missing evidence can leave coverage partial or unknown.
+- Admin, CLI and reports distinguish new, persistent, verified absent and unchecked observations. Disappearing from the inventory alone cannot verify a fix.
+- One previous summary is available for up to 30 days and can be cleared separately. If it exceeds 128 KiB, the comparison is omitted in full. CLI JSON reports `comparison_unavailable_reason` as `size_limit`.
+- Patch checks distinguish declarations, conflicting or skipped records and file evidence. Core and extension observations with the same ID are tracked separately.
+
+### Limits and feedback
+
+File checks cover selected rules and versions. Private packages and custom code can leave gaps. Configuration checks cannot establish PCI compliance. Mage-OS core coverage is partial. Adobe Commerce has no integration run. See the [evidence matrix](COMPATIBILITY.md).
+
+Tell us which step was unclear or which result surprised you. Use [GitHub issues](https://github.com/kadvora/locksonar/issues) for sanitized feedback and [private reporting](SECURITY.md) for security concerns. Keep real stores out of this beta.

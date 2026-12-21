@@ -1,11 +1,12 @@
 # LockSonar compatibility and data guide
 
-Evidence recorded on 20 December 2026. A version accepted by Composer still needs an integration run on the intended edition, runtime and deployment configuration.
+Evidence through 21 December 2026. A version accepted by Composer still needs an integration run on the intended edition, runtime and deployment configuration.
 
 ## Evidence by environment
 
 | Platform | PHP | Evidence | Limits |
 | --- | --- | --- | --- |
+| Magento Open Source 2.4.8 and 2.4.9 | 8.4.29 | [Integration on main](https://github.com/kadvora/locksonar/actions/runs/50693048240) with installation, ZIP upgrade from v1.0.1, recovery, three Admin roles with TOTP and report exports | Isolated CI on the pre-release code. Synthetic accounts and local mail capture. |
 | Magento Open Source 2.4.9 | 8.4.28 | Composer path and ZIP, v1.0.1 upgrade and recovery, DI, lock contention, three Admin roles, exports, failed refresh and recovery, 1,000-row size notice, queued cron cleanup and local native mail capture | Docker, MariaDB 11.8 and OpenSearch 2.19.1. Synthetic accounts with pre-enrolled TOTP, local sendmail sink, no external delivery. |
 | Magento Open Source 2.4.8 | 8.4.28 | Composer path, DI, CLI, contention, Admin rendering and candidate ZIP with three TOTP roles and report exports | Isolated Docker with MariaDB 11.4 and OpenSearch 2.19.1. |
 | Magento Open Source 2.4.8 | 8.2.37, 8.3.38 | Composer path, installation, DI, CLI, contention and Admin block | MariaDB 11.4. Browser and recovery tested separately on PHP 8.4.28. |
@@ -17,7 +18,7 @@ Evidence recorded on 20 December 2026. A version accepted by Composer still need
 | Adobe Commerce, including Cloud | Target only | Product metadata recognition | No Commerce integration run. |
 | Mage-OS 4.2.0 | 8.4.28 | Composer path, DI, CLI, contention and Admin block, ZIP, three TOTP roles, report exports and recovery on MariaDB 11.8 and OpenSearch 2.19.1 | No verified upstream version mapping. Core coverage remains partial and comparisons are unavailable when the upstream branch is unknown. |
 
-The [CI workflow](https://github.com/kadvora/locksonar/blob/main/.github/workflows/ci-tests.yml) defines unit jobs on PHP 8.1 through 8.5 and manual integrations for Open Source 2.4.8 and 2.4.9 on PHP 8.4. The module and feed unit suites and PHPStan ran locally on PHP 8.1.34, 8.2.37, 8.3.38, 8.4.28 and 8.5.14. The PHP 8.1 module job requires legacy development dependencies blocked by Composer's default advisory policy. Keep it confined to isolated testing. Only the exact combinations above have integration evidence. All used OpenSearch 2.19.1 in disposable environments. An integration pass does not establish a safe production baseline for legacy versions. Account enrollment, SSO and recovery flows remain untested. The [local smoke script](https://github.com/kadvora/locksonar/blob/main/scripts/smoke-magento.sh) uses prepared Magento sources, an isolated database and an internal network. It omits the sandbox's private configuration. The initial Admin block is rendered through Magento's Admin area. Browser checks of populated states use synthetic data. See the [operator guide](OPERATIONS.md) and [release notes](CHANGELOG.md).
+The [CI workflow](https://github.com/kadvora/locksonar/blob/main/.github/workflows/ci-tests.yml) defines unit jobs on PHP 8.1 through 8.5 and integrations for Open Source 2.4.8 and 2.4.9 on PHP 8.4 on qualifying main pushes, manual runs and published releases. The module and feed unit suites and PHPStan ran locally on PHP 8.1.34, 8.2.37, 8.3.38, 8.4.28 and 8.5.14. The PHP 8.1 module job requires legacy development dependencies blocked by Composer's default advisory policy. Keep it confined to isolated testing. Only the exact combinations above have integration evidence. All used OpenSearch 2.19.1 in disposable environments. An integration pass does not establish a safe production baseline for legacy versions. Account enrollment, SSO and account recovery flows remain untested. The [local smoke script](https://github.com/kadvora/locksonar/blob/main/scripts/smoke-magento.sh) uses prepared Magento sources, an isolated database and an internal network. It omits the sandbox's private configuration. The initial Admin block is rendered through Magento's Admin area. Browser checks of populated states use synthetic data. See the [operator guide](OPERATIONS.md) and [release notes](CHANGELOG.md).
 
 ## Interpreting a result
 
@@ -27,6 +28,10 @@ The [CI workflow](https://github.com/kadvora/locksonar/blob/main/.github/workflo
 - `distribution_version` identifies the installed product. `base_version` and `branch` describe the upstream base used for core rules. An unverified mapping leaves both blank. Composer ranges use `composer/semver` for numeric releases, including RCs, wildcards, disjunctions and tilde constraints. Development branches and invalid constraints on installed packages yield partial coverage. Magento minimum releases use separate numeric patch ordering.
 - `cvss_source` records provenance. Only reported or curated numbers are displayed. Estimated, unknown and legacy scores are suppressed. Severity remains available.
 - `actively_exploited_since` is a public reference. Local tracking starts at zero on the first observation of each finding. A change of status or a failed attempt interrupts the duration estimate. `first_observed_at` and its compatibility alias `first_exposed_at` record that instant. `exposure_days` counts elapsed full days, with no claim of continuous exposure. A known first observation with `exposure_days` set to null means there was an observation gap. Duration stays unknown until a conclusive absence ends the window. A subsequent reappearance starts at zero. Failed downloads preserve the last assessment. Older records with a feed error or an invalid signature and no separate attempt timestamp are displayed as failed attempts without an assessment.
+
+### Example of a verified change
+
+On isolated Magento Open Source 2.4.8, signed edition [2026121625](https://github.com/kadvora/locksonar/commit/e72e6f2f77c73bbe71e31353f2ad58d61528de88) identified an active [APSB25-88](https://helpx.adobe.com/security/products/magento/apsb25-88.html) finding by file evidence. After the official VULN-32437 correction, the same version and Composer lock produced `verified_absent` for that rule. A separate rule covers the optional custom attributes package. Other builds, files and advisories require their own evidence.
 
 ### Patch tooling
 
