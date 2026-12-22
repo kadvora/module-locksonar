@@ -6,7 +6,7 @@
 
 **Review Magento patch evidence, catalog matches and configuration checks.**
 
-Passive monitoring for Magento Open Source. Try the interactive demo with synthetic data or test the beta in a disposable store.
+Passive monitoring for Magento Open Source. Explore the demo with synthetic data or run your first scan in staging.
 
 [![Live Interactive Demo](https://img.shields.io/badge/Live%20Demo-Interactive%20Sandbox-0284C7?logo=githubpages&logoColor=white)](https://kadvora.github.io/locksonar/)
 [![Packagist Version](https://img.shields.io/packagist/v/kadvora/module-locksonar?label=Packagist&color=0F766E)](https://packagist.org/packages/kadvora/module-locksonar)
@@ -20,11 +20,11 @@ Passive monitoring for Magento Open Source. Try the interactive demo with synthe
 
 > **Read-only Composer package mirror** of [`kadvora/locksonar`](https://github.com/kadvora/locksonar). Use the main repository for contributions and [report vulnerabilities privately](SECURITY.md).
 
-## Try v2.0.0-beta.2
+## Get LockSonar v2.0.0
 
-**For isolated testing only.** Use Magento Open Source 2.4.8 or 2.4.9 with PHP 8.4 and synthetic data. Keep outbound alerts off. The demo needs no installation.
+Install [`kadvora/module-locksonar:2.0.0`](https://packagist.org/packages/kadvora/module-locksonar) with Composer. Start on a staging copy with alerts disabled. The reference environments are Magento Open Source 2.4.8 and 2.4.9 with PHP 8.4. Check your exact patch level, extensions and configuration before a production rollout.
 
-[Install and run your first scan](OPERATIONS.md#try-the-beta) · [Changes since v1.0.1](CHANGELOG.md) · [Tested environments](COMPATIBILITY.md)
+[Install and run your first scan](OPERATIONS.md#first-scan) · [Changes since v1.0.1](CHANGELOG.md) · [Tested environments](COMPATIBILITY.md)
 
 Upgrading from 1.x? Executive webhooks and executive Cloud Relay messages now use a smaller schema 2.0 payload. Check your receiver before enabling delivery.
 

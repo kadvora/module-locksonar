@@ -1,21 +1,21 @@
 # LockSonar operator guide
 
-## Try the beta
+## First scan
 
-Use a disposable Magento Open Source 2.4.8 or 2.4.9 installation with PHP 8.4, Composer 2, cURL, JSON and Sodium. Use synthetic data, desktop Admin and a test account with 2FA. Keep scheduled scans and all outbound channels disabled. A manual scan can send alerts even when scheduled scanning is off.
+Start in staging on Magento Open Source 2.4.8 or 2.4.9 with PHP 8.4, Composer 2, cURL, JSON and Sodium. Use synthetic data, desktop Admin and a test account with 2FA. Keep scheduled scans and all outbound channels disabled. A manual scan can send alerts even when scheduled scanning is off.
 
-**Upgrading from beta.1?** Follow [Install or upgrade](#install-or-upgrade) with the beta.2 version below. Keep the existing assessment and feed sequence. After the upgrade, compare the next scan with the saved result. A previous gap in the observation history still means the duration is unknown.
+**Upgrading from either public beta?** Follow [Install or upgrade](#install-or-upgrade) and replace the pinned beta constraint with `2.0.0`. Keep the existing assessment and feed sequence. After the upgrade, compare the next scan with the saved result. A previous gap in the observation history still means the duration is unknown.
 
 **Already using 1.x?** Read the [migration notes](CHANGELOG.md) and follow [Install or upgrade](#install-or-upgrade) before changing packages.
 
-1. From the Magento root, check that [Packagist](https://packagist.org/packages/kadvora/module-locksonar) lists `v2.0.0-beta.2`. Once listed, request that exact version. If it is missing, stop here and [try the demo](https://kadvora.github.io/locksonar/). Keep the project's normal stability settings.
+1. From the Magento root, check that [Packagist](https://packagist.org/packages/kadvora/module-locksonar) lists `v2.0.0`. Request the stable release without lowering the project’s minimum stability.
 
    ```sh
-   composer require kadvora/module-locksonar:2.0.0-beta.2
+   composer require kadvora/module-locksonar:2.0.0
    composer show kadvora/module-locksonar
    ```
 
-2. Confirm the selected version, enable the module and finish Magento setup in the disposable installation. Follow the site's normal compilation and cache steps.
+2. Confirm the selected version, enable the module and finish Magento setup in staging. Follow the site's normal compilation and cache steps.
 
    ```sh
    php bin/magento module:enable Kadvora_LockSonar
@@ -40,7 +40,7 @@ Use a disposable Magento Open Source 2.4.8 or 2.4.9 installation with PHP 8.4, C
 
 1. Check the package version and source reference against the approved release and Composer lock. If the release provides a digest for the same archive, verify it. Keep the prior package, dependency lock, application configuration and a consistent private backup of the store state together. Keep backups out of source control.
 2. On upgrades, pause scheduled and manual assessments and suspend outbound channels. Wait for in-flight work to finish. Record the last assessment time, highest accepted catalog sequence and channel acknowledgements. A transition from older data may briefly show partial coverage. Confirm that executive webhook and relay consumers accept schema 2.0 before restoring delivery.
-3. In the isolated copy, use the site's Composer release process to resolve `kadvora/module-locksonar` at the approved revision (exact constraint `2.0.0-beta.2` for this beta). Check the installed reference, PHP extensions and framework constraint against `composer.json`. Have the platform owner enable `Kadvora_LockSonar` and complete the site's normal compilation and cache lifecycle. Keep only one registered copy.
+3. In the isolated copy, use the site's Composer release process to resolve `kadvora/module-locksonar` at the approved revision (exact constraint `2.0.0` for this release). Check the installed reference, PHP extensions and framework constraint against `composer.json`. Have the platform owner enable `Kadvora_LockSonar` and complete the site's normal compilation and cache lifecycle. Keep only one registered copy.
 4. Verify the module is enabled and read the saved status from the Magento root.
 
 ```sh
@@ -49,6 +49,10 @@ php bin/magento locksonar:status --format=json
 ```
 
 On first use expect `NO_SNAPSHOT`. On upgrade compare the previous assessment and its timestamp with the record from step 2. An unreadable state or a missing prior assessment needs investigation before scanning again.
+
+## Roll out in stages
+
+Before production use, check that Admin, storefront and cron still work in staging with your extensions and PHP version. Verify a fresh signed catalog, review the coverage limits and test delivery only against an isolated destination. Rehearse recovery with the previous package and its compatible state. Use your normal change approval and deployment process. After rollout, confirm the first assessment and review each destination before turning on alerts.
 
 ## Configure access and the first assessment
 

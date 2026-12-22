@@ -57,7 +57,7 @@
                 <field id="mode" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Feed access</label>
                     <source_model>Kadvora\LockSonar\Model\Config\Source\FeedMode</source_model>
-                    <comment>Community includes the signed public catalog and needs no account. Choose authenticated access only if your mirror operator supplied the URLs and token. This beta does not include a Pro subscription.</comment>
+                    <comment>Community includes the signed public catalog and needs no account. Choose authenticated access only if your mirror operator supplied the URLs and token. The module does not include a Pro subscription.</comment>
                 </field>
                 <field id="bearer_token" translate="label comment" type="obscure" sortOrder="60" showInDefault="1" showInWebsite="0" showInStore="0">
                     <label>Mirror bearer token</label>

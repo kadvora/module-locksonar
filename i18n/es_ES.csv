@@ -3,7 +3,7 @@
 "Feed access","Acceso al catálogo"
 "Community (Signed Public Threat Feed)","Community (catálogo público firmado)"
 "Authenticated mirror (Pro)","Réplica con autenticación (Pro)"
-"Community includes the signed public catalog and needs no account. Choose authenticated access only if your mirror operator supplied the URLs and token. This beta does not include a Pro subscription.","Community incluye el catálogo público firmado y funciona sin cuenta. Selecciona el acceso con autenticación solo si el responsable de la réplica te facilitó las URL y el token. Esta beta no incluye una suscripción Pro."
+"Community includes the signed public catalog and needs no account. Choose authenticated access only if your mirror operator supplied the URLs and token. The module does not include a Pro subscription.","Community incluye el catálogo público firmado y funciona sin cuenta. Selecciona el acceso con autenticación solo si el responsable de la réplica te facilitó las URL y el token. El módulo no incluye una suscripción Pro."
 "Mirror bearer token","Token de acceso a la réplica"
 "Stored encrypted. Check both mirror URLs under Advanced before saving. Only use a token issued for those endpoints.","Se almacena cifrado. Comprueba las dos URL de la réplica en Avanzado antes de guardar. Usa solo un token emitido para esos destinos."
 "Advanced / Custom Feed Mirror","Avanzado / Réplica personalizada del catálogo"

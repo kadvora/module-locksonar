@@ -1,8 +1,10 @@
 # LockSonar compatibility and data guide
 
-Evidence through 21 December 2026. A version accepted by Composer still needs an integration run on the intended edition, runtime and deployment configuration.
+Evidence through 22 December 2026. A version accepted by Composer still needs an integration run on the intended edition, runtime and deployment configuration.
 
 ## Evidence by environment
+
+Two isolated Magento Open Source stores (2.4.8 and 2.4.8-p5 on PHP 8.4.28) were used to validate the upgrade between the public betas with synthetic data. The checks covered saved state, cron, patch comparisons and local notifications. These results do not establish production performance or coverage of every extension.
 
 | Platform | PHP | Evidence | Limits |
 | --- | --- | --- | --- |
