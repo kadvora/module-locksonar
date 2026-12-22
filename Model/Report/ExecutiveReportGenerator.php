@@ -790,6 +790,9 @@ body { overflow-wrap: anywhere; }
 .advisory-id, .data-table .badge { max-width: 100%; }
 .data-table td:is([data-label="Severity"], [data-label="Status"]) .badge { overflow-wrap: normal; }
 time.nowrap { white-space: nowrap; }
+@media screen and (min-width: 861px) {
+  .data-table .advisory-cell { min-width: 16em; }
+}
 @media screen and (max-width: 860px) {
   body { padding: 8px; }
   .report-shell { padding: 18px 14px; }
