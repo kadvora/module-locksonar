@@ -20,7 +20,7 @@ Passive monitoring for Magento Open Source. Try the interactive demo with synthe
 
 > **Read-only Composer package mirror** of [`kadvora/locksonar`](https://github.com/kadvora/locksonar). Use the main repository for contributions and [report vulnerabilities privately](SECURITY.md).
 
-## Try v2.0.0-beta.1
+## Try v2.0.0-beta.2
 
 **For isolated testing only.** Use Magento Open Source 2.4.8 or 2.4.9 with PHP 8.4 and synthetic data. Keep outbound alerts off. The demo needs no installation.
 

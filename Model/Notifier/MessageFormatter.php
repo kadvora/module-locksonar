@@ -27,6 +27,9 @@ class MessageFormatter
     private const TELEGRAM_MAX_LENGTH = 3900;
     private const TELEGRAM_MAX_FINDINGS = 5;
     private const TELEGRAM_MAX_POSTURE_ALERTS = 4;
+    private const INLINE_GUIDANCE_LIMIT = 5;
+    private const TELEGRAM_POSTURE_BUDGET = 1000;
+    private const FULL_REPORT_NOTICE = 'Full report: Magento Admin → System → Security → LockSonar.';
 
     /**
      * Deployment/patching command patterns strictly prohibited by Scope OUT.
@@ -121,7 +124,7 @@ class MessageFormatter
     ): string {
         $normalizedProfile = $this->normalizeProfile($profile);
         return $normalizedProfile === self::PROFILE_EXECUTIVE
-            ? $this->buildExecutiveTelegramHtml($snapshot, $eventType, $storeLabel, $storeUrl)
+            ? $this->buildExecutiveTelegramHtml($snapshot, $eventType, $storeLabel, '')
             : $this->buildTechnicalTelegramHtml($snapshot, $eventType, $storeLabel, $storeUrl);
     }
 
@@ -283,15 +286,15 @@ class MessageFormatter
     public function formatTestTelegramHtml(string $channelCode, string $storeLabel, string $baseUrlHost): string
     {
         $now = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i \U\T\C');
-        return $this->sanitizeText(implode("\n", [
+        return implode("\n", [
             '<b>LOCKSONAR CONNECTIVITY TEST</b>',
             '',
-            '<blockquote>Store: <b>' . $this->escapeHtml($storeLabel) . '</b> (<code>' . $this->escapeHtml($baseUrlHost) . '</code>)',
-            'Channel: <code>' . $this->escapeHtml($channelCode) . '</code>',
+            '<blockquote>Store: ' . $this->formatTelegramStoreIdentity($storeLabel, $baseUrlHost),
+            'Channel: <code>' . $this->telegramText($channelCode, 32) . '</code>',
             'UTC: <code>' . $this->escapeHtml($now) . '</code></blockquote>',
             '',
             'Passive security alert delivery verified.',
-        ]));
+        ]);
     }
 
     /**
@@ -395,7 +398,17 @@ class MessageFormatter
         if ($activeFindings !== []) {
             $lines[] = '';
             $lines[] = 'Active Exposures:';
-            foreach ($activeFindings as $finding) {
+            $groups = $this->groupTechnicalFindings($activeFindings);
+            foreach ($groups as $group) {
+                if (count($group) > 1) {
+                    $lines[] = '- ' . $this->packageHeading($group);
+                    foreach ($this->packageDetails($group) as $detail) {
+                        $lines[] = '  ' . $detail;
+                    }
+                    continue;
+                }
+
+                $finding = $group[0];
                 $cves = $finding->getCves() !== [] ? implode(', ', $finding->getCves()) : 'N/A';
                 $flags = [];
                 if ($finding->isActivelyExploited()) {
@@ -427,6 +440,9 @@ class MessageFormatter
                     $finding->getExposureDays() !== null ? (string) $finding->getExposureDays() : 'Unknown'
                 );
 
+                if (count($activeFindings) > self::INLINE_GUIDANCE_LIMIT) {
+                    continue;
+                }
                 if ($finding->getMitigations() !== []) {
                     $lines[] = '  Verified Mitigations:';
                     foreach ($finding->getMitigations() as $mitigation) {
@@ -447,6 +463,10 @@ class MessageFormatter
                         $lines[] = '    * ' . $step;
                     }
                 }
+            }
+            if (count($groups) < count($activeFindings) || count($activeFindings) > self::INLINE_GUIDANCE_LIMIT) {
+                $lines[] = '';
+                $lines[] = self::FULL_REPORT_NOTICE;
             }
         }
 
@@ -610,7 +630,19 @@ class MessageFormatter
 
         if ($activeFindings !== []) {
             $chunks[] = '<h3 style="margin:16px 0 8px;font-size:15px;">Active Exposures</h3>';
-            foreach ($activeFindings as $finding) {
+            $groups = $this->groupTechnicalFindings($activeFindings);
+            foreach ($groups as $group) {
+                if (count($group) > 1) {
+                    $chunks[] = '<div style="border:1px solid #e5e7eb;padding:12px;margin-bottom:10px;">'
+                        . '<strong>' . $this->escapeHtml($this->packageHeading($group)) . '</strong>';
+                    foreach ($this->packageDetails($group) as $detail) {
+                        $chunks[] = '<div>' . $this->escapeHtml($detail) . '</div>';
+                    }
+                    $chunks[] = '</div>';
+                    continue;
+                }
+
+                $finding = $group[0];
                 $cves = $finding->getCves() !== [] ? implode(', ', $finding->getCves()) : 'N/A';
                 $badgeColor = strtoupper($finding->getSeverity()) === Finding::SEVERITY_CRITICAL ? '#dc2626' : '#d97706';
                 $chunks[] = '<div style="border:1px solid #e5e7eb;border-left:4px solid ' . $badgeColor
@@ -620,6 +652,7 @@ class MessageFormatter
                     . $this->escapeHtml($finding->getAdvisoryId()) . ' &mdash; ' . $this->escapeHtml($finding->getTitle())
                     . ($finding->getDetectionSource() === 'branch-rule' ? ' (Patch status unverified)' : '')
                     . ($finding->isActivelyExploited() ? ' <span style="color:#dc2626;">(ACTIVELY EXPLOITED)</span>' : '')
+                    . ($finding->isCisaKev() ? ' (CISA KEV)' : '')
                     . '</div>';
                 $chunks[] = '<div style="font-size:12px;color:#374151;margin-top:6px;">'
                     . '<strong>CVEs:</strong> ' . $this->escapeHtml($cves)
@@ -628,6 +661,10 @@ class MessageFormatter
                     . ' | <strong>Exposure Days Observed Locally:</strong> ' . ($finding->getExposureDays() ?? 'Unknown')
                     . '</div>';
 
+                if (count($activeFindings) > self::INLINE_GUIDANCE_LIMIT) {
+                    $chunks[] = '</div>';
+                    continue;
+                }
                 if ($finding->getMitigations() !== []) {
                     $chunks[] = '<div style="font-size:12px;margin-top:6px;"><strong>Verified Mitigations:</strong><ul style="margin:4px 0 0 18px;padding:0;">';
                     foreach ($finding->getMitigations() as $mitigation) {
@@ -647,6 +684,9 @@ class MessageFormatter
                 }
 
                 $chunks[] = '</div>';
+            }
+            if (count($groups) < count($activeFindings) || count($activeFindings) > self::INLINE_GUIDANCE_LIMIT) {
+                $chunks[] = '<p>' . self::FULL_REPORT_NOTICE . '</p>';
             }
         }
 
@@ -742,27 +782,25 @@ class MessageFormatter
         $summary = $this->buildSummaryCounts($snapshot);
         $activeFindings = $this->getActiveFindings($snapshot);
         $postureAlerts = $this->getPostureAlerts($snapshot);
-        $exploitedCount = $this->countActivelyExploited($activeFindings);
+        $exploitedCount = count(array_filter($activeFindings, $this->isKnownExploited(...)));
         $env = $snapshot->getEnvironment();
         $coverageWarning = $this->getCoverageWarning($snapshot);
 
-        $title = '<b>LOCKSONAR ' . $this->escapeHtml(strtoupper($this->humanEventType($eventType))) . '</b>';
+        $title = '<b>LOCKSONAR ' . $this->telegramText(strtoupper($this->humanEventType($eventType)), 48) . '</b>';
         $identityLine = $this->formatTelegramStoreIdentity($storeLabel, $storeUrl);
 
         $distLabel = $this->humanDistribution($env->getDistribution());
         $stackLabel = trim($distLabel . ' ' . $env->getDistributionVersion());
-        $criticalDetail = $exploitedCount > 0
-            ? sprintf('<b>%d</b> (%d exploited)', $summary['active_critical_count'], $exploitedCount)
-            : sprintf('<b>%d</b>', $summary['active_critical_count']);
 
         $summaryLines = [
-            '<blockquote><b>Status:</b> ' . $this->escapeHtml($this->humanStatus($this->getReportStatus($snapshot))),
-            '<b>Stack:</b> <code>' . $this->escapeHtml($this->truncateUtf8($this->sanitizeText($stackLabel), 80))
-                . '</code>  ·  PHP <code>' . $this->escapeHtml($this->truncateUtf8($env->getPhpVersion(), 24)) . '</code>',
+            '<blockquote><b>Status:</b> ' . $this->telegramText($this->humanStatus($this->getReportStatus($snapshot)), 48),
+            '<b>Stack:</b> <code>' . $this->telegramText($stackLabel, 80)
+                . '</code>  ·  PHP <code>' . $this->telegramText($env->getPhpVersion(), 24) . '</code>',
             sprintf(
-                '<b>Critical:</b> %s  ·  <b>High/Important:</b> <b>%d</b>',
-                $criticalDetail,
-                $summary['active_important_count']
+                '<b>Critical:</b> %d  ·  <b>High/Important:</b> %d  ·  <b>Known exploited:</b> %d',
+                $summary['active_critical_count'],
+                $summary['active_important_count'],
+                $exploitedCount
             ),
             sprintf(
                 '<b>Total Active:</b> %d  ·  <b>Mitigated:</b> %d  ·  <b>Posture Fail:</b> %d</blockquote>',
@@ -778,119 +816,105 @@ class MessageFormatter
             $output .= "\n\n" . $this->escapeHtml($coverageWarning);
         }
 
-        if ($activeFindings !== []) {
-            $totalFindings = count($activeFindings);
-            $displayLimit = min($totalFindings, self::TELEGRAM_MAX_FINDINGS);
-            $includedFindings = 0;
+        $tail = $this->buildTelegramPosture($postureAlerts) . "\n\n<i>" . self::FULL_REPORT_NOTICE . '</i>';
+        $budget = self::TELEGRAM_MAX_LENGTH - $this->telegramLength($output . $tail);
+        return $output . $this->buildTelegramFindings($activeFindings, $budget) . $tail;
+    }
 
-            $sectionTitle = $totalFindings > self::TELEGRAM_MAX_FINDINGS
-                ? "\n\n<b>Top Priority Findings</b>"
-                : "\n\n<b>Active Findings</b>";
-
-            $findingsBuffer = $sectionTitle;
-            for ($idx = 0; $idx < $displayLimit; $idx++) {
-                $finding = $activeFindings[$idx];
-                $blockText = "\n\n" . $this->formatTelegramFindingBlock($finding);
-
-                $remainingAfterThis = $totalFindings - ($idx + 1);
-                $reservedFooter = $remainingAfterThis > 0
-                    ? "\n\n" . $this->buildTelegramOmissionLine($remainingAfterThis, 'findings')
-                    : '';
-
-                if (mb_strlen($output . $findingsBuffer . $blockText . $reservedFooter, 'UTF-8') <= self::TELEGRAM_MAX_LENGTH) {
-                    $findingsBuffer .= $blockText;
-                    $includedFindings++;
-                } else {
-                    break;
-                }
+    /** @param list<Finding> $findings */
+    private function buildTelegramFindings(array $findings, int $budget): string
+    {
+        $remaining = count($findings);
+        $heading = $remaining > self::TELEGRAM_MAX_FINDINGS
+            ? "\n\n<b>Top Priority Findings</b>"
+            : "\n\n<b>Active Findings</b>";
+        $section = '';
+        $individuals = 0;
+        foreach ($this->groupTechnicalFindings($findings) as $group) {
+            $size = count($group);
+            if ($size === 1 && $individuals >= self::TELEGRAM_MAX_FINDINGS) {
+                continue;
             }
 
-            if ($includedFindings > 0) {
-                $output .= $findingsBuffer;
-                $omittedFindings = $totalFindings - $includedFindings;
-                if ($omittedFindings > 0) {
-                    $notice = "\n\n" . $this->buildTelegramOmissionLine($omittedFindings, 'findings');
-                    if (mb_strlen($output . $notice, 'UTF-8') <= self::TELEGRAM_MAX_LENGTH) {
-                        $output .= $notice;
-                    }
-                }
+            $block = $size === 1 ? $this->formatTelegramFindingBlock($group[0]) : $this->formatTelegramPackage($group);
+            $candidate = ($section !== '' ? $section : $heading) . "\n\n" . $block;
+            $omission = $this->buildTelegramOmissionLine($remaining - $size, 'findings');
+            if ($this->telegramLength($candidate . $omission) > $budget) {
+                continue;
             }
+
+            $section = $candidate;
+            $remaining -= $size;
+            $individuals += (int) ($size === 1);
         }
 
-        if ($postureAlerts !== []) {
-            $totalPosture = count($postureAlerts);
-            $displayPosture = min($totalPosture, self::TELEGRAM_MAX_POSTURE_ALERTS);
-            $postureHeader = "\n\n<b>Posture Alerts (PCI-DSS 4.0)</b>";
-            $includedPosture = 0;
+        return $section . $this->buildTelegramOmissionLine($remaining, 'findings');
+    }
 
-            if (mb_strlen($output . $postureHeader, 'UTF-8') <= self::TELEGRAM_MAX_LENGTH) {
-                $candidateOutput = $output . $postureHeader;
-                for ($idx = 0; $idx < $displayPosture; $idx++) {
-                    $result = $postureAlerts[$idx];
-                    $line = "\n• <code>" . $this->escapeHtml(strtoupper($result->getStatus())) . '</code>  '
-                        . '<code>' . $this->escapeHtml($this->truncateUtf8($this->sanitizeText($result->getCheckId()), 48)) . '</code> — '
-                        . $this->escapeHtml($this->truncateUtf8($this->sanitizeText($result->getSummary()), 100));
+    /** @param non-empty-list<Finding> $group */
+    private function formatTelegramPackage(array $group): string
+    {
+        $package = $this->truncateUtf8($this->sanitizeText(trim((string) $group[0]->getComposerPackage())), 100);
+        $lines = ['<b>' . $this->escapeHtml($this->packageHeading($group, $package)) . '</b>'];
+        foreach ($this->packageVersionLines($group) as $line) {
+            $lines[] = $this->telegramText($line, 150);
+        }
+        $lines[] = $this->telegramText($this->packageAdvisories($group, 2), 140);
+        return implode("\n", $lines);
+    }
 
-                    $remainingAfterThis = $totalPosture - ($idx + 1);
-                    $reservedFooter = $remainingAfterThis > 0
-                        ? "\n" . $this->buildTelegramOmissionLine($remainingAfterThis, 'posture alerts')
-                        : '';
+    /** @param list<PostureResult> $alerts */
+    private function buildTelegramPosture(array $alerts): string
+    {
+        if ($alerts === []) {
+            return '';
+        }
 
-                    if (mb_strlen($candidateOutput . $line . $reservedFooter, 'UTF-8') <= self::TELEGRAM_MAX_LENGTH) {
-                        $candidateOutput .= $line;
-                        $includedPosture++;
-                    } else {
-                        break;
-                    }
-                }
-
-                if ($includedPosture > 0) {
-                    $omittedPosture = $totalPosture - $includedPosture;
-                    if ($omittedPosture > 0) {
-                        $notice = "\n" . $this->buildTelegramOmissionLine($omittedPosture, 'posture alerts');
-                        if (mb_strlen($candidateOutput . $notice, 'UTF-8') <= self::TELEGRAM_MAX_LENGTH) {
-                            $candidateOutput .= $notice;
-                        }
-                    }
-                    $output = $candidateOutput;
-                }
+        $section = "\n\n<b>Posture Alerts (PCI-DSS 4.0)</b>";
+        $remaining = count($alerts);
+        foreach (array_slice($alerts, 0, self::TELEGRAM_MAX_POSTURE_ALERTS) as $result) {
+            $line = "\n• <code>" . $this->escapeHtml(strtoupper($result->getStatus())) . '</code>  '
+                . '<code>' . $this->telegramText($result->getCheckId(), 48) . '</code> — '
+                . $this->telegramText($result->getSummary(), 90);
+            $omission = $this->buildTelegramOmissionLine($remaining - 1, 'posture alerts');
+            if ($this->telegramLength($section . $line . $omission) > self::TELEGRAM_POSTURE_BUDGET) {
+                break;
             }
+            $section .= $line;
+            $remaining--;
         }
 
-        $footer = "\n\n<i>Open LockSonar Dashboard in Magento Admin for full remediation guidance.</i>";
-        if (mb_strlen($output . $footer, 'UTF-8') <= self::TELEGRAM_MAX_LENGTH) {
-            $output .= $footer;
-        }
-
-        return $output;
+        return $section . $this->buildTelegramOmissionLine($remaining, 'posture alerts');
     }
 
     private function formatTelegramFindingBlock(Finding $finding): string
     {
         $severity = strtoupper($finding->getSeverity());
-        $badge = $finding->isActivelyExploited()
-            ? '<b>' . $this->escapeHtml($severity) . ' · EXPLOITED</b>'
-            : '<b>' . $this->escapeHtml($severity) . '</b>';
+        $exploitation = $this->exploitationLabel($finding);
+        $badge = '<b>' . $this->telegramText($severity, 16)
+            . ($exploitation !== '' ? ' · ' . $exploitation : '') . '</b>';
 
         $orderSuffix = $finding->getSequenceOrder() > 0
             ? sprintf('  (#%d)', $finding->getSequenceOrder())
             : '';
 
         $headerLine = $badge
-            . '  <code>' . $this->escapeHtml($this->truncateUtf8($this->sanitizeText($finding->getAdvisoryId()), 48)) . '</code>'
+            . '  <code>' . $this->telegramText($finding->getAdvisoryId(), 48) . '</code>'
             . $orderSuffix;
 
-        $titleLine = $this->escapeHtml($this->truncateUtf8($this->sanitizeText($finding->getTitle()), 105));
+        $titleLine = $this->telegramText($finding->getTitle(), 105);
 
         $metaParts = [];
         if ($finding->getCves() !== []) {
-            $metaParts[] = '<code>' . $this->escapeHtml(
-                $this->truncateUtf8($this->sanitizeText(implode(', ', array_slice($finding->getCves(), 0, 2))), 64)
-            ) . '</code>';
+            $metaParts[] = '<code>' . $this->telegramText(implode(', ', array_slice($finding->getCves(), 0, 2)), 64)
+                . '</code>';
         }
         $components = trim($this->describeComponents($finding));
         if ($components !== '') {
-            $metaParts[] = '<code>' . $this->escapeHtml($this->truncateUtf8($this->sanitizeText($components), 72)) . '</code>';
+            $metaParts[] = '<code>' . $this->telegramText($components, 105) . '</code>';
+        }
+        if ($finding->getDetectionSource() === 'branch-rule') {
+            $metaParts[] = 'Patch status unverified';
         }
 
         $lines = [$headerLine, $titleLine];
@@ -900,8 +924,8 @@ class MessageFormatter
 
         if ($finding->getMitigations() !== []) {
             $first = $finding->getMitigations()[0];
-            $layer = $this->escapeHtml($this->truncateUtf8($this->sanitizeText($first['layer']), 24));
-            $desc = $this->escapeHtml($this->truncateUtf8($this->sanitizeText($first['description']), 115));
+            $layer = $this->telegramText($first['layer'], 24);
+            $desc = $this->telegramText($first['description'], 115);
             $lines[] = '<i>Mitigation (' . $layer . '):</i> ' . $desc;
         }
 
@@ -935,8 +959,8 @@ class MessageFormatter
         }
         $lines = array_merge($lines, [
             '',
-            '<blockquote><b>Status:</b> ' . $this->escapeHtml($this->humanStatus($status)),
-            'Report: ' . $this->escapeHtml($this->sanitizeText($this->humanEventType($eventType))),
+            '<blockquote><b>Status:</b> ' . $this->telegramText($this->humanStatus($status), 48),
+            'Report: ' . $this->telegramText($this->humanEventType($eventType), 48),
             $criticalLine,
             sprintf('High / Important: <b>%d</b>  ·  Total Active: <b>%d</b>', $summary['active_important_count'], count($activeFindings)),
             sprintf('PCI-DSS Posture Items: <b>%d</b></blockquote>', count($postureAlerts)),
@@ -960,25 +984,25 @@ class MessageFormatter
             $lines[] = $this->escapeHtml($coverageWarning);
         }
 
-        $assembled = '';
-        foreach ($lines as $line) {
-            $candidate = $assembled === '' ? $line : $assembled . "\n" . $line;
-            if (mb_strlen($candidate, 'UTF-8') > self::TELEGRAM_MAX_LENGTH) {
-                break;
-            }
-            $assembled = $candidate;
-        }
-
-        return $assembled;
+        return implode("\n", $lines);
     }
 
     private function buildTelegramOmissionLine(int $omittedCount, string $entityLabel): string
     {
-        return sprintf(
-            '<i>+%d more %s — open LockSonar Dashboard for full details</i>',
-            $omittedCount,
-            $entityLabel
-        );
+        return $omittedCount > 0
+            ? sprintf("\n\n<i>+%d more %s — open LockSonar Dashboard for full details</i>", $omittedCount, $entityLabel)
+            : '';
+    }
+
+    private function telegramLength(string $html): int
+    {
+        // Counting UTF-16 units before parsing also budgets for tags and expanded entities.
+        return intdiv(strlen(mb_convert_encoding($html, 'UTF-16LE', 'UTF-8')), 2);
+    }
+
+    private function telegramText(string $text, int $maxChars): string
+    {
+        return $this->escapeHtml($this->truncateUtf8($this->sanitizeText($text), $maxChars));
     }
 
     private function truncateUtf8(string $text, int $maxChars): string
@@ -1053,6 +1077,131 @@ class MessageFormatter
     }
 
     /**
+     * @param list<Finding> $findings
+     * @return list<non-empty-list<Finding>>
+     */
+    private function groupTechnicalFindings(array $findings): array
+    {
+        usort($findings, fn (Finding $a, Finding $b): int => $this->findingPriority($a) <=> $this->findingPriority($b));
+
+        $groups = [];
+        foreach ($findings as $finding) {
+            $package = $finding->getObservationDomain() === 'third_party' ? trim((string) $finding->getComposerPackage()) : '';
+            if ($package === '') {
+                $groups[] = [$finding];
+                continue;
+            }
+
+            $groups['composer:' . strtolower($package)][] = $finding;
+        }
+
+        return array_values($groups);
+    }
+
+    private function findingPriority(Finding $finding): int
+    {
+        return ($this->isKnownExploited($finding) ? 0 : 2) + ($this->isCritical($finding) ? 0 : 1);
+    }
+
+    private function isCritical(Finding $finding): bool
+    {
+        return strtoupper($finding->getSeverity()) === Finding::SEVERITY_CRITICAL;
+    }
+
+    private function isKnownExploited(Finding $finding): bool
+    {
+        return $finding->isActivelyExploited() || $finding->isCisaKev();
+    }
+
+    private function exploitationLabel(Finding $finding): string
+    {
+        return match (true) {
+            $finding->isActivelyExploited() => 'ACTIVELY EXPLOITED',
+            $finding->isCisaKev() => 'CISA KEV',
+            default => '',
+        };
+    }
+
+    /** @param non-empty-list<Finding> $group */
+    private function packageHeading(array $group, ?string $package = null): string
+    {
+        return sprintf(
+            '%s — %d active findings (%d known exploited, %d critical)',
+            $package ?? trim((string) $group[0]->getComposerPackage()),
+            count($group),
+            count(array_filter($group, $this->isKnownExploited(...))),
+            count(array_filter($group, $this->isCritical(...)))
+        );
+    }
+
+    /**
+     * @param non-empty-list<Finding> $group
+     * @return list<string>
+     */
+    private function packageVersionLines(array $group): array
+    {
+        $installed = [];
+        $references = [];
+        $withoutReference = 0;
+        foreach ($group as $finding) {
+            $version = trim((string) $finding->getInstalledVersion());
+            if ($version !== '') {
+                $installed[] = $version;
+            }
+            $reference = trim((string) $finding->getFixedVersion());
+            if ($reference !== '') {
+                $references[] = $reference;
+            } else {
+                $withoutReference++;
+            }
+        }
+
+        sort($installed, SORT_NATURAL);
+        sort($references, SORT_NATURAL);
+        $referenceText = $references === [] ? 'none recorded' : implode(', ', array_unique($references));
+        if ($references !== [] && $withoutReference > 0) {
+            $referenceText .= sprintf(' (%d without a reference)', $withoutReference);
+        }
+
+        return [
+            'Installed: ' . ($installed === [] ? 'unknown' : implode(', ', array_unique($installed))),
+            'Fix references (per advisory): ' . $referenceText,
+            ...($group[0]->isPlatformRequirement() ? ['Required by the platform. Check vendor guidance.'] : []),
+        ];
+    }
+
+    /** @param non-empty-list<Finding> $group */
+    private function packageAdvisories(array $group, int $limit): string
+    {
+        $references = [];
+        foreach (array_slice($group, 0, $limit) as $finding) {
+            $reference = $finding->getAdvisoryId();
+            if ($finding->getId() !== $reference) {
+                $reference .= ' (' . $finding->getId() . ')';
+            }
+            $flags = array_filter([
+                $this->exploitationLabel($finding),
+                $this->isCritical($finding) ? Finding::SEVERITY_CRITICAL : '',
+            ]);
+            $references[] = $reference . ($flags === [] ? '' : ' [' . implode(', ', $flags) . ']');
+        }
+        if (count($group) > count($references)) {
+            $references[] = sprintf('+%d more', count($group) - count($references));
+        }
+
+        return 'Advisories: ' . implode(', ', $references);
+    }
+
+    /**
+     * @param non-empty-list<Finding> $group
+     * @return list<string>
+     */
+    private function packageDetails(array $group): array
+    {
+        return [...$this->packageVersionLines($group), $this->packageAdvisories($group, 3)];
+    }
+
+    /**
      * @return list<PostureResult>
      */
     private function getPostureAlerts(ScanSnapshot $snapshot): array
@@ -1085,17 +1234,9 @@ class MessageFormatter
 
     private function describeComponents(Finding $finding): string
     {
-        if ($finding->getComposerPackage() !== null && $finding->getComposerPackage() !== '') {
-            $pkg = $finding->getComposerPackage();
-            $installed = $finding->getInstalledVersion();
-            $fixed = $finding->getFixedVersion();
-            if ($installed !== null && $fixed !== null) {
-                return sprintf('%s (%s -> %s)', $pkg, $installed, $fixed);
-            }
-            if ($installed !== null) {
-                return sprintf('%s (%s)', $pkg, $installed);
-            }
-            return $pkg;
+        $package = trim((string) $finding->getComposerPackage());
+        if ($package !== '') {
+            return $package . ' · ' . implode(' · ', $this->packageVersionLines([$finding]));
         }
 
         if ($finding->getAffectedModules() !== []) {

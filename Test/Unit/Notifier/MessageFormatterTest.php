@@ -485,6 +485,197 @@ final class MessageFormatterTest extends TestCase
         }
     }
 
+    public function testTechnicalNotificationsSummarize51PersistedFindingsWithoutChangingTheWebhook(): void
+    {
+        $findings = [];
+        for ($i = 1; $i <= 6; $i++) {
+            $findings[] = $this->makeSummaryFinding($i, null, null, $i === 6);
+        }
+        for ($i = 7; $i <= 34; $i++) {
+            $findings[] = $this->makeSummaryFinding($i, 'vendor/checkout', $i === 34 ? null : '1.2.0');
+        }
+        for ($i = 35; $i <= 47; $i++) {
+            $findings[] = $this->makeSummaryFinding(
+                $i,
+                'vendor/payment',
+                $i < 46 ? '1.3.0' : '2.0.0',
+                $i === 47
+            );
+        }
+        for ($i = 48; $i <= 51; $i++) {
+            $findings[] = $this->makeSummaryFinding(
+                $i,
+                'vendor/shipping<script>',
+                null,
+                knownExploited: $i === 51
+            );
+        }
+        // A disabled module does not add a finding or version reference to its package's active summary.
+        $findings[] = $this->makeSummaryFinding(52, 'vendor/payment', '9.9.9', disabled: true);
+
+        $snapshot = ScanSnapshot::fromArray($this->makeSummarySnapshot($findings)->toStorageArray());
+        $formatter = new MessageFormatter();
+        $event = AlertDeduplicator::EVENT_SECURITY_ALERT;
+        foreach (['formatPlainText', 'formatHtml', 'formatTelegramHtml'] as $method) {
+            $output = $formatter->$method($snapshot, $event, MessageFormatter::PROFILE_TECHNICAL);
+            $visibleText = html_entity_decode(strip_tags($output), ENT_QUOTES, 'UTF-8');
+            self::assertStringContainsString('28 active findings', $visibleText);
+            self::assertStringContainsString('13 active findings', $visibleText);
+            self::assertStringContainsString('4 active findings', $visibleText);
+            self::assertStringContainsString('Installed: 1.0.0', $visibleText);
+            self::assertStringContainsString('1.2.0 (1 without a reference)', $visibleText);
+            self::assertStringContainsString('1.3.0, 2.0.0', $visibleText);
+            self::assertStringContainsString('Fix references (per advisory): none recorded', $visibleText);
+            self::assertStringNotContainsString('9.9.9', $visibleText);
+            self::assertStringContainsString('TEST-051 [CISA KEV]', $visibleText);
+            self::assertStringContainsString('TEST-006', $visibleText);
+            self::assertStringContainsString('Patch status unverified', $visibleText);
+            self::assertLessThan(strpos($visibleText, 'TEST-006'), strpos($visibleText, 'TEST-051'));
+            self::assertLessThan(strpos($visibleText, 'vendor/checkout'), strpos($visibleText, 'vendor/payment'));
+            self::assertStringContainsString('Scan coverage is partial', $visibleText);
+            self::assertStringNotContainsString('Private inventory details', $visibleText);
+            self::assertStringContainsString('deploy_mode', $visibleText);
+            self::assertStringContainsString('System → Security → LockSonar', $visibleText);
+
+            if ($method !== 'formatPlainText') {
+                self::assertStringContainsString('vendor/shipping&lt;script&gt;', $output);
+                self::assertStringNotContainsString('<script>', $output);
+            }
+            if ($method !== 'formatTelegramHtml') {
+                self::assertLessThan(16000, strlen($output));
+                self::assertStringNotContainsString('Check checkout edge rules', $visibleText);
+                self::assertStringNotContainsString('Review the affected checkout feature', $visibleText);
+                self::assertStringContainsString('+25 more', $visibleText);
+                self::assertStringContainsString('TEST-001', $visibleText);
+            }
+
+            $executive = $formatter->$method($snapshot, $event, MessageFormatter::PROFILE_EXECUTIVE);
+            self::assertStringContainsString('Scan coverage is partial', $executive);
+            self::assertStringNotContainsString('vendor/', $executive);
+            self::assertStringNotContainsString('TEST-', $executive);
+            self::assertStringNotContainsString('1.3.0', $executive);
+        }
+
+        $payload = $formatter->buildWebhookPayload($snapshot, $event, MessageFormatter::PROFILE_TECHNICAL, 'Store', '');
+        self::assertCount(51, $payload['active_findings']);
+        self::assertSame('TEST-001', $payload['active_findings'][0]['id']);
+        self::assertSame(
+            [
+                'id' => 'TEST-051',
+                'advisory_id' => 'TEST-051',
+                'cves' => [],
+                'severity' => Finding::SEVERITY_IMPORTANT,
+                'actively_exploited' => false,
+                'remediation_status' => 'available',
+                'sequence_order' => 51,
+                'exposure_days' => null,
+            ],
+            $payload['active_findings'][50]
+        );
+    }
+
+    public function testLegacyThirdPartyFindingsWithoutComposerMetadataRemainIndividual(): void
+    {
+        $findings = [];
+        foreach (['Vendor_OldCheckout', 'Vendor_OldShipping'] as $index => $module) {
+            $findings[] = Finding::fromArray([
+                'id' => 'LEGACY-' . $index,
+                'advisory_id' => 'LEGACY-' . $index,
+                'target_type' => 'third_party',
+                'severity' => Finding::SEVERITY_IMPORTANT,
+                'status' => Finding::STATUS_ACTIVE_EXPOSURE,
+                'affected_modules' => [$module],
+            ]);
+        }
+
+        $snapshot = $this->makeSummarySnapshot($findings);
+        $formatter = new MessageFormatter();
+        $event = AlertDeduplicator::EVENT_SECURITY_ALERT;
+        foreach (['formatPlainText', 'formatHtml', 'formatTelegramHtml'] as $method) {
+            $output = $formatter->$method($snapshot, $event, MessageFormatter::PROFILE_TECHNICAL);
+            self::assertStringContainsString('LEGACY-0', $output);
+            self::assertStringContainsString('LEGACY-1', $output);
+            self::assertStringContainsString('Vendor_OldCheckout', $output);
+            self::assertStringContainsString('Vendor_OldShipping', $output);
+            self::assertStringNotContainsString('Fix references (per advisory)', $output);
+        }
+    }
+
+    public function testTelegramReservesCoveragePostureAndReportAccessUnderUnicodePressure(): void
+    {
+        $long = str_repeat('🛒🧪<>&"', 300);
+        $findings = [];
+        for ($i = 1; $i <= 10; $i++) {
+            $findings[] = $this->makeSummaryFinding($i, null, null, title: $long);
+        }
+        $snapshot = $this->makeSummarySnapshot($findings, $long);
+        $formatter = new MessageFormatter();
+        $technical = $formatter->formatTelegramHtml($snapshot, $long, MessageFormatter::PROFILE_TECHNICAL, $long, $long);
+        $executive = $formatter->formatTelegramHtml($snapshot, $long, MessageFormatter::PROFILE_EXECUTIVE, $long);
+        $test = $formatter->formatTestTelegramHtml('telegram', $long, $long);
+
+        foreach ([$technical, $executive, $test] as $output) {
+            self::assertTrue(mb_check_encoding($output, 'UTF-8'));
+            self::assertLessThanOrEqual(3900, strlen(mb_convert_encoding($output, 'UTF-16LE', 'UTF-8')) / 2);
+            foreach (['b', 'code', 'i', 'blockquote'] as $tag) {
+                self::assertSame(substr_count($output, '<' . $tag . '>'), substr_count($output, '</' . $tag . '>'));
+            }
+        }
+        self::assertStringContainsString('Scan coverage is partial', $technical);
+        self::assertStringContainsString('Scan coverage is partial', $executive);
+        self::assertStringContainsString('deploy_mode', $technical);
+        self::assertMatchesRegularExpression('/\+\d+ more findings/', $technical);
+        self::assertStringContainsString('System → Security → LockSonar', $technical);
+    }
+
+    private function makeSummaryFinding(
+        int $index,
+        ?string $package,
+        ?string $reference,
+        bool $critical = false,
+        bool $knownExploited = false,
+        bool $disabled = false,
+        string $title = 'Advisory title'
+    ): Finding {
+        $id = sprintf('TEST-%03d', $index);
+        $guidance = match ($package) {
+            'vendor/checkout' => 'Check checkout edge rules.',
+            'vendor/payment' => 'Check payment edge rules.',
+            'vendor/shipping<script>' => 'Check shipping edge rules.',
+            default => '',
+        };
+        $mitigations = $guidance !== ''
+            ? [['layer' => 'edge', 'description' => $guidance . ' ' . str_repeat('Review filter coverage. ', 20)]]
+            : [];
+        if ($index === 24) {
+            $mitigations[] = ['layer' => 'application', 'description' => 'Review the affected checkout feature.'];
+        }
+
+        return new Finding(
+            $id, $id, $title, $package === null ? 'core' : 'third_party',
+            $critical ? Finding::SEVERITY_CRITICAL : Finding::SEVERITY_IMPORTANT,
+            null, null, [], $disabled ? Finding::STATUS_MITIGATED_BY_DISABLED_MODULE : Finding::STATUS_ACTIVE_EXPOSURE,
+            false, null, false, $knownExploited, 'available', $index, [], [], [], $mitigations, [],
+            false, [], [], $package === null ? 'branch-rule' : 'composer-lock',
+            composerPackage: $package, installedVersion: $package !== null ? '1.0.0' : null,
+            fixedVersion: $reference
+        );
+    }
+
+    /** @param list<Finding> $findings */
+    private function makeSummarySnapshot(array $findings, string $postureSummary = 'Review deployment mode.'): ScanSnapshot
+    {
+        return new ScanSnapshot(
+            '2026-12-16T02:00:00Z',
+            ScanSnapshot::STATUS_CRITICAL_EXPOSURE,
+            new EnvironmentProfile(EnvironmentProfile::DIST_MAGENTO_OPEN_SOURCE, '2.4.9', '2.4.9', '8.4.28'),
+            new FeedMetadata('1.0', 'feed', '2026-12-16T01:00:00Z', 105, true, false, '2026-12-16T02:00:00Z'),
+            $findings,
+            [new PostureResult('deploy_mode', 'Deploy Mode', PostureResult::STATUS_FAIL, 'PCI-DSS 4.0', $postureSummary, '')],
+            coverageIssues: ['Private inventory details']
+        );
+    }
+
     public function testTelegramHtmlTruncationPreservesValidUtf8AndBalancedHtmlTagsWith30LongFindings(): void
     {
         $formatter = new MessageFormatter();

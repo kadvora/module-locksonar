@@ -8,6 +8,7 @@ final class ScanSnapshot
     public const STATUS_CRITICAL_EXPOSURE = 'CRITICAL_EXPOSURE';
     public const STATUS_MAINTENANCE_NEEDED = 'MAINTENANCE_NEEDED';
     public const STATUS_PROTECTED = 'PROTECTED';
+    public const PENDING_EVIDENCE = 'Earlier findings are missing from this scan. Check the package inventory and patch records before closing them.';
 
     /**
      * @param string $scannedAt
@@ -162,6 +163,11 @@ final class ScanSnapshot
     public function getCoverage(): array
     {
         $issues = $this->coverageIssues ?? [];
+        if ($this->unobserved !== []) {
+            // Normalize the beta.1 notice so old snapshots do not show it twice.
+            $issues = array_diff($issues, ['Some previous findings lack evidence of absence.']);
+            $issues[] = self::PENDING_EVIDENCE;
+        }
         if ($this->failedAttemptAt !== null) {
             $issues[] = $this->retainedStatus === null
                 ? 'Threat feed unavailable. No assessment available.'
@@ -176,21 +182,18 @@ final class ScanSnapshot
     }
 
     /** @return list<string> */
-    public function getWarnings(): array
+    public function getWarnings(bool $includeCoverageLabel = true): array
     {
         $warnings = $this->errors;
         if ($this->failedAttemptAt !== null) {
             $warnings[] = 'Latest attempt failed at ' . $this->failedAttemptAt;
         }
         foreach ($this->getCoverage()['issues'] as $issue) {
-            $warnings[] = 'Partial coverage — ' . $issue;
-        }
-        if ($this->unobserved !== []) {
-            $warnings[] = 'Some previous findings could not be reassessed. Their resolution is unknown.';
+            $warnings[] = $includeCoverageLabel ? 'Partial coverage — ' . $issue : $issue;
         }
         foreach ($this->findings as $finding) {
             if ($finding->hasObservationGap()) {
-                $warnings[] = 'Observation gap. The first observation is retained, but the duration is unknown.';
+                $warnings[] = 'A scan was interrupted or the evidence changed. The first detection date is still available, but we cannot count consecutive days.';
                 break;
             }
         }

@@ -14,7 +14,7 @@ final class FeedMode implements OptionSourceInterface
     {
         return [
             ['value' => 'community', 'label' => __('Community (Signed Public Threat Feed)')],
-            ['value' => 'pro', 'label' => __('Pro (Authenticated Rapid-Response Feed)')],
+            ['value' => 'pro', 'label' => __('Authenticated mirror (Pro)')],
         ];
     }
 }

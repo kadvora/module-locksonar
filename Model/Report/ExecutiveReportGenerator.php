@@ -241,9 +241,11 @@ final class ExecutiveReportGenerator
                 $counts['verified_absent'],
                 $counts['not_checked']
             );
-            $limits = '<p class="section-intro">Newly listed means added to the findings since the previous assessment. '
-                . 'Exposure onset is unknown from the comparison. Verified absence applies to the evidence checked. '
-                . '“Not checked” means the change could not be verified. Review any current finding before closing the issue.</p>' . "\n";
+            $limits = '<p class="section-intro">Findings added since the previous assessment may be older. '
+                . 'Verified absence applies only to the rule checked. '
+                . ($counts['not_checked'] > 0
+                    ? 'For “Not checked” items, the change could not be verified. Ask your team to review these before closing them.'
+                    : '') . '</p>' . "\n";
         }
 
         $tasks = [];
@@ -335,6 +337,10 @@ final class ExecutiveReportGenerator
                 $flags[] = '<span class="badge badge-neutral">THIRD-PARTY</span>';
             }
 
+            if ($finding->isPlatformRequirement()) {
+                $flags[] = '<span class="badge badge-neutral">Required by the platform</span>';
+            }
+
             $cveHtml = '<div class="muted">—</div>';
             if ($finding->getCves() !== []) {
                 $cveTokens = [];
@@ -354,8 +360,14 @@ final class ExecutiveReportGenerator
                 : ($finding->getPatchIdentifiers() !== []
                     ? 'Vendor patch reference: ' . implode(', ', $finding->getPatchIdentifiers())
                     : ($finding->getFixedVersion() !== null
-                        ? 'Coordinate vendor release upgrade to ' . $finding->getFixedVersion()
+                        ? 'Check compatibility with reference version ' . $finding->getFixedVersion()
                         : 'Coordinate remediation per official vendor bulletin.'));
+
+            if ($finding->getComposerPackage() !== null && $finding->getFixedVersion() === null
+                && strtoupper($finding->getRemediationStatus()) !== 'MITIGATION_ONLY'
+            ) {
+                $remediationNote = 'No fixed version listed. Ask your integrator to check vendor guidance and interim safeguards.';
+            }
 
             $rows[] = '            <tr>' . "\n"
                 . '              <td data-label="Advisory / CVE" class="advisory-cell"><strong class="advisory-id">' . $this->e($this->sanitizeDynamicText($finding->getAdvisoryId() !== '' ? $finding->getAdvisoryId() : $finding->getId())) . '</strong>' . $cveHtml . '</td>' . "\n"
@@ -776,7 +788,7 @@ h2 {
 body { overflow-wrap: anywhere; }
 .data-table :is(th, td, .badge, .advisory-id, .cve-token) { white-space: normal; }
 .advisory-id, .data-table .badge { max-width: 100%; }
-.data-table td[data-label="Severity"] .badge { overflow-wrap: normal; }
+.data-table td:is([data-label="Severity"], [data-label="Status"]) .badge { overflow-wrap: normal; }
 time.nowrap { white-space: nowrap; }
 @media screen and (max-width: 860px) {
   body { padding: 8px; }

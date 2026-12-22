@@ -219,6 +219,28 @@ final class ScanOrchestratorTest extends TestCase
         return $this->scan();
     }
 
+    public function testPlatformRequirementWithoutCatalogTargetRemainsCritical(): void
+    {
+        $this->extensions = [[
+            'id' => 'LIB-1', 'composer_package' => 'vendor/library',
+            'vulnerable_version_range' => '<=3.0.59', 'fixed_version' => null, 'severity' => 'CRITICAL',
+        ]];
+        file_put_contents($this->root . '/composer.lock', json_encode(['packages' => [
+            ['name' => 'magento/product-community-edition', 'version' => '2.4.9', 'require' => ['vendor/library' => '^3.0']],
+            ['name' => 'vendor/library', 'version' => '3.0.59'],
+        ]], JSON_THROW_ON_ERROR));
+        $this->scan();
+        $saved = $this->storage->getLastSnapshot();
+        self::assertSame('CRITICAL_EXPOSURE', $saved->getOverallStatus());
+        self::assertNull($saved->getFindings()[0]->getFixedVersion());
+        foreach ([(new TechnicalBriefGenerator())->generateMarkdown($saved),
+            (new ExecutiveReportGenerator())->generateHtml($saved)] as $report) {
+            self::assertStringContainsString('Required by the platform', $report);
+            self::assertStringContainsString('No fixed version listed', $report);
+        }
+        self::assertFalse($this->extensionAssessment('<2')->getFindings()[0]->isPlatformRequirement());
+    }
+
     public function testRepeatedReplacementNeedsOriginalEvidenceInAllLocalOutputs(): void
     {
         foreach (['<1', null] as $intermediate) {
@@ -228,6 +250,8 @@ final class ScanOrchestratorTest extends TestCase
             $gap = $this->extensionAssessment('<1');
             self::assertSame('partial', $gap->getCoverage()['status']);
             self::assertCount(1, $gap->getUnobserved());
+            self::assertSame(1, substr_count(implode(' ', $gap->getWarnings()), 'Earlier findings'));
+            self::assertContains(ScanSnapshot::PENDING_EVIDENCE, $gap->getWarnings(false));
             $cli = new CommandTester(new StatusCommand($this->storage));
             $brief = new TechnicalBriefGenerator();
             $outputs = [$brief->generateJson($gap), $brief->generateMarkdown($gap),
@@ -419,6 +443,79 @@ final class ScanOrchestratorTest extends TestCase
         self::assertNull($absent['status']);
         $this->applied = [];
         self::assertSame('new', $this->scan()->getComparison()['rows'][0]['change']);
+    }
+
+    public function testAdapterUpgradeKeepsActiveObservationsAndAcceptsOnlyProvenFixes(): void
+    {
+        $this->adapterAvailable = false;
+        $first = $this->scan();
+        $this->adapterAvailable = true;
+        $this->applied = [];
+        $active = $this->scan();
+        self::assertSame('present', $active->getComparison()['rows'][0]['change']);
+        self::assertSame(0, $active->getFindings()[0]->getExposureDays());
+        self::assertSame($first->getFindings()[0]->getFirstExposedAt(), $active->getFindings()[0]->getFirstExposedAt());
+
+        $this->adapterAvailable = false;
+        self::assertSame('not_checked', $this->scan()->getComparison()['rows'][0]['change']);
+        $this->adapterAvailable = true;
+        $this->applied = ['MC-1234'];
+        $fixed = $this->scan();
+        self::assertSame('verified_absent', $fixed->getComparison()['rows'][0]['change']);
+        self::assertSame('patch-status', $fixed->getComparison()['rows'][0]['source']);
+        self::assertSame([], $fixed->getUnobserved());
+    }
+
+    public function testAdapterUpgradePreservesConclusiveFileEvidence(): void
+    {
+        $this->adapterAvailable = false;
+        $this->fingerprint = false;
+        $this->scan();
+        $this->adapterAvailable = true;
+        $current = $this->scan();
+        self::assertSame('present', $current->getComparison()['rows'][0]['change']);
+        self::assertSame('code-fingerprint', $current->getComparison()['rows'][0]['source']);
+        self::assertFalse($current->getFindings()[0]->hasObservationGap());
+    }
+
+    public function testAdapterUpgradeCanResolveOldPendingEvidenceWithoutChangingRules(): void
+    {
+        $this->adapterAvailable = false;
+        $this->scan();
+        $this->writeLock('2.4.9', ['patches_applied' => ['MC-1234' => 'fixture']]);
+        self::assertNotEmpty($this->scan()->getUnobserved());
+        $this->adapterAvailable = true;
+        $this->patchId = 'MC-9999';
+        $this->applied = ['MC-9999'];
+        self::assertNotEmpty($this->scan()->getUnobserved());
+        $this->patchId = 'MC-1234';
+        $this->applied = ['MC-1234'];
+        self::assertSame([], $this->scan()->getUnobserved());
+    }
+
+    public function testHeartbeatRequiresCronEvenForRetriesAndSkipsRecentlyNotifiedChannels(): void
+    {
+        $config = $this->createStub(NotifierConfigProvider::class);
+        $config->method('getMinSeverity')->willReturn('CRITICAL');
+        $config->method('isHeartbeatEnabled')->willReturn(true);
+        $dedup = new AlertDeduplicator($this->storage, $config);
+        $now = new \DateTimeImmutable('2026-01-01T00:00:00Z');
+        $this->applied = [];
+        $snapshot = $this->scan();
+        $channels = ['email', 'telegram'];
+        self::assertSame(['email' => 'security_alert'], $dedup->planDeliveries($snapshot, ['email'], $now, false));
+        $dedup->beginAttempt('security_alert', 'email', $now);
+        $dedup->acknowledgeAttempt('security_alert', 'email', $now);
+        $later = $now->modify('+43 seconds');
+        self::assertSame([], $dedup->planDeliveries($snapshot, $channels, $later, false));
+        self::assertArrayNotHasKey('last_heartbeat_at', $this->storage->getAlertState());
+        self::assertSame([], $dedup->planDeliveries($snapshot, ['email'], $later, true));
+        $heartbeat = ['telegram' => 'cron_heartbeat'];
+        self::assertSame($heartbeat, $dedup->planDeliveries($snapshot, $channels, $later, true));
+        $dedup->beginAttempt('cron_heartbeat', 'telegram', $later);
+        self::assertSame([], $dedup->planDeliveries($snapshot, $channels, $later->modify('+1 hour'), false));
+        self::assertSame($heartbeat, $dedup->planDeliveries($snapshot, $channels, $later->modify('+1 hour'), true));
+        self::assertSame(['email' => 'cron_heartbeat'], $dedup->planDeliveries($snapshot, ['email'], $later->modify('+7 days'), true));
     }
 
     public function testRuleChangeAndLossOfCoverageCannotProveAbsence(): void
@@ -765,18 +862,18 @@ final class ScanOrchestratorTest extends TestCase
         $gap = $this->scan();
         $later = $now->modify('+10 minutes');
         $heartbeat = ['email' => 'cron_heartbeat', 'telegram' => 'cron_heartbeat'];
-        self::assertSame($heartbeat, $dedup->planDeliveries($gap, $channels, $later));
+        self::assertSame($heartbeat, $dedup->planDeliveries($gap, $channels, $later, true));
         foreach ($heartbeat as $channel => $event) {
             $dedup->beginAttempt($event, $channel, $later);
         }
         $dedup->acknowledgeAttempt('cron_heartbeat', 'email', $later);
-        self::assertSame(['telegram' => 'cron_heartbeat'], $dedup->planDeliveries($gap, $channels, $later->modify('+1 hour')));
+        self::assertSame(['telegram' => 'cron_heartbeat'], $dedup->planDeliveries($gap, $channels, $later->modify('+1 hour'), true));
 
         $this->writeLock('2.4.9');
         $recovered = $this->scan();
         // Security retries have expired. The heartbeat is still ten minutes short of seven days.
-        self::assertSame(['telegram' => 'cron_heartbeat'], $dedup->planDeliveries($recovered, $channels, $now->modify('+7 days')));
-        self::assertSame($heartbeat, $dedup->planDeliveries($recovered, $channels, $later->modify('+7 days')));
+        self::assertSame(['telegram' => 'cron_heartbeat'], $dedup->planDeliveries($recovered, $channels, $now->modify('+7 days'), true));
+        self::assertSame($heartbeat, $dedup->planDeliveries($recovered, $channels, $later->modify('+7 days'), true));
     }
 
     public function testHeartbeatDuringGapLeavesTheSecurityReceiptIntact(): void
@@ -792,12 +889,12 @@ final class ScanOrchestratorTest extends TestCase
         file_put_contents($this->root . '/composer.lock', '');
         $later = $now->modify('+2 hours');
         $partial = $this->scan();
-        self::assertSame(['email' => 'cron_heartbeat'], $dedup->planDeliveries($partial, ['email'], $later));
+        self::assertSame(['email' => 'cron_heartbeat'], $dedup->planDeliveries($partial, ['email'], $later, true));
         $dedup->beginAttempt('cron_heartbeat', 'email', $later);
         $dedup->acknowledgeAttempt('cron_heartbeat', 'email', $later);
-        self::assertSame([], $dedup->planDeliveries($partial, ['email'], $later));
+        self::assertSame([], $dedup->planDeliveries($partial, ['email'], $later, true));
         $this->writeLock('2.4.9');
-        self::assertSame(['email' => 'security_alert'], $dedup->planDeliveries($this->scan(), ['email'], $later));
+        self::assertSame(['email' => 'security_alert'], $dedup->planDeliveries($this->scan(), ['email'], $later, true));
         self::assertSame(1, $this->storage->getAlertState()['delivery_events']['security_alert']['channels']['email']['attempts']);
     }
 
@@ -997,13 +1094,16 @@ final class ScanOrchestratorTest extends TestCase
     {
         $this->fileRules = [['relative_path' => 'vendor/acme/Guard.php', 'match_type' => 'sha256',
             'expected_value' => str_repeat('a', 64)]];
+        $this->adapterAvailable = false;
         $this->fingerprint = false;
         self::assertCount(1, $this->scan()->getFindings());
+        $this->adapterAvailable = true;
         $this->fingerprint = null;
         $partial = $this->scan();
         self::assertSame('partial', $partial->getCoverage()['status']);
         self::assertCount(1, $partial->getFindings());
-        self::assertNotSame('verified_absent', $partial->getComparison()['rows'][0]['change'] ?? null);
+        self::assertSame('not_checked', $partial->getComparison()['rows'][0]['change'] ?? null);
+        self::assertTrue($partial->getFindings()[0]->hasObservationGap());
         $this->fingerprint = true;
         self::assertSame('verified_absent', $this->scan()->getComparison()['rows'][0]['change'] ?? null);
     }

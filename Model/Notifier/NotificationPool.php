@@ -26,7 +26,8 @@ class NotificationPool implements NotificationDispatcherInterface
         private readonly AlertDeduplicator $deduplicator,
         private readonly LoggerInterface $logger,
         array $channels = [],
-        ?SecretRedactor $secretRedactor = null
+        ?SecretRedactor $secretRedactor = null,
+        private readonly bool $scheduled = false
     ) {
         $this->secretRedactor = $secretRedactor ?? new SecretRedactor();
         foreach ($channels as $channel) {
@@ -52,7 +53,7 @@ class NotificationPool implements NotificationDispatcherInterface
         }
 
         $results = [];
-        foreach ($this->deduplicator->planDeliveries($snapshot, $enabledChannels, $now) as $code => $eventType) {
+        foreach ($this->deduplicator->planDeliveries($snapshot, $enabledChannels, $now, $this->scheduled) as $code => $eventType) {
             $channel = $this->channels[$code];
             $this->deduplicator->beginAttempt($eventType, $code, $now);
 

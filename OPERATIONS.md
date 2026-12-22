@@ -4,12 +4,14 @@
 
 Use a disposable Magento Open Source 2.4.8 or 2.4.9 installation with PHP 8.4, Composer 2, cURL, JSON and Sodium. Use synthetic data, desktop Admin and a test account with 2FA. Keep scheduled scans and all outbound channels disabled. A manual scan can send alerts even when scheduled scanning is off.
 
+**Upgrading from beta.1?** Follow [Install or upgrade](#install-or-upgrade) with the beta.2 version below. Keep the existing assessment and feed sequence. After the upgrade, compare the next scan with the saved result. A previous gap in the observation history still means the duration is unknown.
+
 **Already using 1.x?** Read the [migration notes](CHANGELOG.md) and follow [Install or upgrade](#install-or-upgrade) before changing packages.
 
-1. From the Magento root, check that [Packagist](https://packagist.org/packages/kadvora/module-locksonar) lists `v2.0.0-beta.1`. Once listed, request that exact version. If it is missing, stop here and [try the demo](https://kadvora.github.io/locksonar/). Keep the project's normal stability settings.
+1. From the Magento root, check that [Packagist](https://packagist.org/packages/kadvora/module-locksonar) lists `v2.0.0-beta.2`. Once listed, request that exact version. If it is missing, stop here and [try the demo](https://kadvora.github.io/locksonar/). Keep the project's normal stability settings.
 
    ```sh
-   composer require kadvora/module-locksonar:2.0.0-beta.1
+   composer require kadvora/module-locksonar:2.0.0-beta.2
    composer show kadvora/module-locksonar
    ```
 
@@ -38,7 +40,7 @@ Use a disposable Magento Open Source 2.4.8 or 2.4.9 installation with PHP 8.4, C
 
 1. Check the package version and source reference against the approved release and Composer lock. If the release provides a digest for the same archive, verify it. Keep the prior package, dependency lock, application configuration and a consistent private backup of the store state together. Keep backups out of source control.
 2. On upgrades, pause scheduled and manual assessments and suspend outbound channels. Wait for in-flight work to finish. Record the last assessment time, highest accepted catalog sequence and channel acknowledgements. A transition from older data may briefly show partial coverage. Confirm that executive webhook and relay consumers accept schema 2.0 before restoring delivery.
-3. In the isolated copy, use the site's Composer release process to resolve `kadvora/module-locksonar` at the approved revision (exact constraint `2.0.0-beta.1` for this beta). Check the installed reference, PHP extensions and framework constraint against `composer.json`. Have the platform owner enable `Kadvora_LockSonar` and complete the site's normal compilation and cache lifecycle. Keep only one registered copy.
+3. In the isolated copy, use the site's Composer release process to resolve `kadvora/module-locksonar` at the approved revision (exact constraint `2.0.0-beta.2` for this beta). Check the installed reference, PHP extensions and framework constraint against `composer.json`. Have the platform owner enable `Kadvora_LockSonar` and complete the site's normal compilation and cache lifecycle. Keep only one registered copy.
 4. Verify the module is enabled and read the saved status from the Magento root.
 
 ```sh
@@ -65,6 +67,12 @@ With alerts off and an approved feed available, select **Run Scan Now** or use `
 
 After confirming the first assessment, choose the scan cadence and alert threshold. Defaults are six hours and IMPORTANT. Enable scheduled scans only when Magento cron is operational. The hourly job checks whether a scan is due. Check the last successful timestamp after a full interval. Enable each approved destination individually. A channel test sends a message. Confirm the recipient, profile, content and receipt in a controlled environment first.
 
+### Feed access and weekly summaries
+
+Choose **Community** for the public signed catalog. The defaults work without a token. **Authenticated mirror (Pro)** is for operators who already have a compatible feed and credentials. This setting does not provision a subscription or guarantee faster updates. Ask the mirror operator for both HTTPS URLs, the signing key and a token valid for those endpoints. Check the URLs under **Advanced / Custom Feed Mirror** before saving a token. The authenticated mode can send it to both endpoints. Existing settings remain under `locksonar/feed/`.
+
+Only scheduled scans can send or retry a weekly heartbeat. A channel that acknowledged a security alert or critical reminder in the past seven days skips the heartbeat. A manual scan can still send a security alert, a due critical reminder or their retries. When testing delivery, use an isolated receiver and a neutral store label.
+
 ## Review and hand off
 
 1. Read the latest attempt and assessment times separately. If refresh failed, report the age of the retained results. If there is no assessment, leave current counts unknown.
@@ -77,6 +85,12 @@ After confirming the first assessment, choose the scan cadence and alert thresho
 The store requests the configured feed and detached signature. The module keeps assessments, coverage, observation history, aggregate account counts and notification state in Magento flags. Operational messages use `var/log/locksonar.log`. Restrict access to those records, logs, backups and exports. The [destination table](COMPATIBILITY.md#data-and-delivery) describes which fields leave the installation when notifications are enabled. Review labels, hostnames, versions, finding IDs and evidence before sharing. Treat a copied brief as a separate document with its own recipients and retention.
 
 One prior summary is available for less than 30 days. Pending observations age from their last observation. Current assessment, receipts, backups and exported copies have separate lifecycles. The cleanup job runs at minute 17 even if scheduled scans are off. Without successful cron or a subsequent write, expired bytes can remain stored. For an authorized manual removal of the prior summary only, use `php bin/magento locksonar:history:clear`. Verify that the comparison is empty and the current assessment is unchanged. This action cannot recall sent messages.
+
+### Read package findings
+
+A critical advisory stays critical when the catalog has no reference version. **Required by the platform** means an installed product metapackage explicitly requires this package in the production lock. It does not imply an exact version pin. **No fixed version listed** means LockSonar could not identify a target for this advisory. Check the vendor bulletin, available safeguards and product compatibility with your integrator. A reference for one advisory may leave others open.
+
+For a long alert, start with known exploitation and critical items. Open **System → Security → LockSonar** and the Technical Brief for every advisory, its evidence, mitigations and post-patch guidance.
 
 ## Troubleshooting
 
@@ -95,3 +109,20 @@ One prior summary is available for less than 30 days. Pending observations age f
 Keep assessment writers and deliveries paused. Have the release owner restore the prior verified package and dependency set with the site's normal release tooling. Have the data owner restore the matching assessment, legacy observation windows, privileged baseline and alert state. Preserve the highest accepted catalog sequence across the operation. If that value cannot be established or preserved, stop before resuming assessments and involve the catalog owner.
 
 Verify registration, compilation and the prior CLI result before admitting any new writes. A previous assessment from edition 41 can coexist with a highest accepted sequence of 42. A recovery that lowers that counter is unacceptable. Check for deliveries made after the backup and reconcile them with recipients before reactivating channels. Resume in stages and monitor the next scheduled cycle. The rehearsal covered a disposable application and four synthetic flags. A full database restore, real deliveries and concurrent writers require site-specific recovery testing.
+
+## Retire the module permanently
+
+Removing the package leaves state in Magento's shared tables. For a temporary removal or possible reinstall, keep the state, especially `locksonar_last_sequence`. Losing that counter removes the previous lower bound for signed catalog editions. Clearing comparison history alone does not remove all module data.
+
+For permanent retirement, use the site's approved database and file maintenance process.
+
+1. Disable scans and outbound channels, finish running jobs and remove the module. Confirm no other deployment shares the same data. Take a restorable backup under your retention policy.
+2. Resolve the actual Magento table prefix. Inspect only flag codes, configuration paths, scopes and row counts. Avoid printing values or encrypted credentials.
+3. Start a transaction. Select only the following exact `flag.flag_code` entries for removal when present.
+   - `locksonar_last_snapshot`
+   - `locksonar_alert_state`
+   - `locksonar_privileged_baseline`
+   - `locksonar_exposure_windows` (legacy)
+   - `locksonar_last_sequence` **only** if retirement is final and the loss of rollback protection is accepted.
+4. Remove the selected flags and only the `core_config_data` rows whose path starts with the literal `locksonar/` across the retired installation's scopes. Verify row counts before committing. Roll back unexpected changes. Refresh Magento's configuration cache and check for configuration supplied outside the database.
+5. Handle `var/log/locksonar.log`, rotated copies, exported briefs and backups under the site's retention policy. Verify the selected rows are gone and that Admin and storefront still work. Restore the backup if needed, preserving the highest accepted sequence before reactivation.

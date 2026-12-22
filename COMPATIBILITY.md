@@ -89,15 +89,19 @@ Magento flags hold a single latest assessment with the latest failed attempt, th
 
 **Receiver migration.** Executive webhook and executive relay receivers must accept the 2.0 summary. The webhook test uses the same profile. The schema version is also sent in the version header. A configured signing secret adds a signature header. Choose a neutral store label if identifying information should stay local.
 
+Technical email and relay text group repeated Composer packages and highlight exploitation and critical advisories first. Above five active findings the long guidance stays in Admin and the Technical Brief. Telegram reserves space for coverage and the report location. Executive Telegram delivery omits the store URL and host fallback. The versioned JSON webhook contracts are unchanged.
+
 A scan reserves each attempt before transport. Successful channels are acknowledged individually. A pending channel can retry on the next eligible scan after one hour, then 24 hours after the second attempt. Each event allows at most three attempts within seven days. If a scan temporarily loses previously observed findings and has no new actionable evidence, retries of the affected alert pause. Existing receipts and deadlines survive the gap. A due heartbeat can still describe partial coverage. A new finding or changed alert can supersede an earlier event. Readable messages warn about incomplete coverage. A weekly summary alone cannot establish scheduler health. Older flags preserve the existing cadence without inventing receipts. A remote acceptance followed by a local interruption can still cause repeat delivery. There is no background delivery queue.
 
 ## Observation identity and upgrades (phase 4.5)
 
 Tracking uses the domain and ID together. Earlier flat pending entries keep their recorded domain and last observation. Without comparable evidence they remain unresolved until measured again or expired. Expiry is 30 days from the last observation, never from a later inconclusive check. Active findings can be older.
 
-For the same installation, changing the catalog, schema, rule, applicable adapter or status interrupts the duration. The first local date remains and elapsed days become unknown. A known project root, branch or distribution change starts a new timeline. An unavailable inventory is a gap. A legacy assessment without a comparable scope cannot establish a duration. Clones at an identical path with the same metadata cannot be distinguished.
+Moving from `no_adapter` to `consulted` keeps a measured finding comparable when its scope and rule are unchanged. A missing finding still requires affirmative proof for that rule. A later successful check can clear a pending beta.1 entry with a matching original digest. An existing gap cannot be reconstructed.
 
-Notification receipts remain per event and channel. Legacy receipts are re-keyed only when the previous event and exploitation map can be reconstructed. Conflicting legacy values may result in one fresh alert. A gap does not renew delivery deadlines. Internal evidence digests and pending entries are excluded from public reports.
+For the same installation, changing the catalog identity, schema, rule or finding status, or losing adapter coverage, interrupts the duration. The first local date remains and elapsed days become unknown. A known project root, branch or distribution change starts a new timeline. An unavailable inventory is a gap. A legacy assessment without a comparable scope cannot establish a duration. Clones at an identical path with the same metadata cannot be distinguished.
+
+Notification receipts remain per event and channel. Successful security alerts and reminders retain the last acknowledgement time per channel for the seven-day heartbeat exclusion. Legacy receipts are re-keyed only when the previous event and exploitation map can be reconstructed. Conflicting legacy values may result in one fresh alert. A gap does not renew delivery deadlines. Internal evidence digests and pending entries are excluded from public reports.
 
 ## Reading comparisons on desktop and mobile
 

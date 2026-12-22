@@ -79,7 +79,8 @@ final class Finding
         private readonly ?string $installedVersion = null,
         private readonly ?string $fixedVersion = null,
         private readonly ?string $publishedAt = null,
-        private readonly string $cvssSource = 'unknown'
+        private readonly string $cvssSource = 'unknown',
+        private readonly bool $platformRequirement = false
     ) {
     }
 
@@ -273,6 +274,11 @@ final class Finding
         return $this->fixedVersion;
     }
 
+    public function isPlatformRequirement(): bool
+    {
+        return $this->platformRequirement;
+    }
+
     public function getPublishedAt(): ?string
     {
         return $this->publishedAt;
@@ -318,7 +324,8 @@ final class Finding
             $this->installedVersion,
             $this->fixedVersion,
             $this->publishedAt,
-            $this->cvssSource
+            $this->cvssSource,
+            $this->platformRequirement
         );
     }
 
@@ -361,6 +368,7 @@ final class Finding
             'composer_package' => $this->composerPackage,
             'installed_version' => $this->installedVersion,
             'fixed_version' => $this->fixedVersion,
+            'platform_requirement' => $this->platformRequirement,
             'published_at' => $this->publishedAt,
         ];
     }
@@ -424,7 +432,8 @@ final class Finding
                 ? (string) $data['fixed_version']
                 : null,
             isset($data['published_at']) && $data['published_at'] !== '' ? (string) $data['published_at'] : null,
-            is_string($data['cvss_source'] ?? null) ? $data['cvss_source'] : 'unknown'
+            is_string($data['cvss_source'] ?? null) ? $data['cvss_source'] : 'unknown',
+            ($data['platform_requirement'] ?? false) === true
         );
     }
 

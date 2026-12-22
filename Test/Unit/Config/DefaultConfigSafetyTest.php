@@ -22,6 +22,16 @@ final class DefaultConfigSafetyTest extends TestCase
     private const YESNO_SOURCE_MODEL = 'Magento\\Config\\Model\\Config\\Source\\Yesno';
     private const ENCRYPTED_BACKEND_MODEL = 'Magento\\Config\\Model\\Config\\Backend\\Encrypted';
 
+    public function testAdvancedFieldsKeepOriginalFeedStoragePaths(): void
+    {
+        $xml = $this->loadXml(dirname(__DIR__, 3) . '/etc/adminhtml/system.xml');
+        $fields = $xml->xpath('/config/system/section[@id="locksonar"]/group[@id="feed_advanced"]/field');
+        self::assertCount(5, $fields);
+        foreach ($fields as $field) {
+            self::assertSame('locksonar/feed/' . (string) $field['id'], (string) $field->config_path);
+        }
+    }
+
     public function testAllFeatureAndChannelTogglesDefaultToDisabled(): void
     {
         $defaults = $this->loadConfigXmlDefaults();
@@ -139,7 +149,9 @@ final class DefaultConfigSafetyTest extends TestCase
             foreach ($group->field as $field) {
                 $fieldId = (string) ($field['id'] ?? '');
                 $fieldType = (string) ($field['type'] ?? '');
-                $path = $groupId . '/' . $fieldId;
+                $path = isset($field->config_path)
+                    ? substr((string) $field->config_path, strlen('locksonar/'))
+                    : $groupId . '/' . $fieldId;
 
                 if ($fieldType === 'obscure') {
                     self::assertSame(

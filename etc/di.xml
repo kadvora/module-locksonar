@@ -74,8 +74,21 @@
         </arguments>
     </type>
 
+    <!-- Only the scheduled job may plan or retry a periodic heartbeat. -->
+    <virtualType name="LockSonarScheduledNotifications" type="Kadvora\LockSonar\Model\Notifier\NotificationPool">
+        <arguments>
+            <argument name="scheduled" xsi:type="boolean">true</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="LockSonarScheduledScan" type="Kadvora\LockSonar\Model\Detector\ScanOrchestrator">
+        <arguments>
+            <argument name="notificationDispatcher" xsi:type="object">LockSonarScheduledNotifications</argument>
+        </arguments>
+    </virtualType>
+
     <type name="Kadvora\LockSonar\Cron\ScanJob">
         <arguments>
+            <argument name="scanRunner" xsi:type="object">LockSonarScheduledScan</argument>
             <argument name="logger" xsi:type="object">Kadvora\LockSonar\Logger\Logger</argument>
         </arguments>
     </type>

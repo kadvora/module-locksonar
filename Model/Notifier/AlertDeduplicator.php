@@ -286,7 +286,12 @@ class AlertDeduplicator
      * @param list<string> $enabledChannels
      * @return array<string, string>
      */
-    public function planDeliveries(ScanSnapshot $snapshot, array $enabledChannels, \DateTimeImmutable $now): array
+    public function planDeliveries(
+        ScanSnapshot $snapshot,
+        array $enabledChannels,
+        \DateTimeImmutable $now,
+        bool $scheduled = false
+    ): array
     {
         $originalState = $this->stateStorage->getAlertState();
         $state = $this->upgradeIdentity($snapshot, $originalState);
@@ -295,6 +300,15 @@ class AlertDeduplicator
         $events = $storedEvents;
         $eventType = $enabledChannels === []
             ? self::EVENT_NONE : $this->determineEventFromState($snapshot, $state, $now);
+        $recipients = $enabledChannels;
+        if ($eventType === self::EVENT_CRON_HEARTBEAT) {
+            $recipients = $scheduled ? array_filter($enabledChannels, fn (string $code): bool =>
+                !$this->recentlyNotified($state, $code, $now)
+            ) : [];
+            if ($recipients === []) {
+                $eventType = self::EVENT_NONE;
+            }
+        }
         $securityFingerprint = null;
         if (!$paused && (isset($events[self::EVENT_SECURITY_ALERT]) || $eventType === self::EVENT_SECURITY_ALERT)) {
             $securityFingerprint = $this->securityFingerprint($snapshot);
@@ -310,7 +324,7 @@ class AlertDeduplicator
             $events[$eventType] = [
                 'scheduled_at' => $this->formatTimestamp($now),
                 'fingerprint' => $eventType === self::EVENT_SECURITY_ALERT ? $securityFingerprint : null,
-                'channels' => array_fill_keys($enabledChannels, ['attempts' => 0]),
+                'channels' => array_fill_keys($recipients, ['attempts' => 0]),
             ];
             $state = $this->withEventRecorded($state, $snapshot, $eventType, $now);
         } elseif (!isset($events[self::EVENT_SECURITY_ALERT])) {
@@ -329,7 +343,7 @@ class AlertDeduplicator
         $eligible = $paused ? [self::EVENT_CRON_HEARTBEAT] : self::EVENT_PRIORITY;
         foreach ($eligible as $type) {
             if (($type === self::EVENT_WEEKLY_REMINDER && !$this->configProvider->isWeeklyCriticalReminderEnabled())
-                || ($type === self::EVENT_CRON_HEARTBEAT && !$this->configProvider->isHeartbeatEnabled())
+                || ($type === self::EVENT_CRON_HEARTBEAT && (!$scheduled || !$this->configProvider->isHeartbeatEnabled()))
             ) {
                 continue;
             }
@@ -341,6 +355,9 @@ class AlertDeduplicator
                 continue;
             }
             foreach ($enabledChannels as $code) {
+                if ($type === self::EVENT_CRON_HEARTBEAT && $this->recentlyNotified($state, $code, $now)) {
+                    continue;
+                }
                 $receipt = $event['channels'][$code] ?? null;
                 if (!isset($plan[$code]) && is_array($receipt) && $this->isAttemptDue($receipt, $now)) {
                     $plan[$code] = $type;
@@ -371,9 +388,29 @@ class AlertDeduplicator
     public function acknowledgeAttempt(string $eventType, string $code, \DateTimeImmutable $now): void
     {
         $state = $this->stateStorage->getAlertState();
+        if ($eventType === self::EVENT_SECURITY_ALERT || $eventType === self::EVENT_WEEKLY_REMINDER) {
+            $state['last_alert_by_channel'][$code] = $this->formatTimestamp($now);
+        }
         $state['delivery_events'][$eventType]['channels'][$code]['acknowledged_at'] = $this->formatTimestamp($now);
         $state['delivery_events'][$eventType]['channels'][$code]['next_attempt_at'] = null;
         $this->stateStorage->saveAlertState($state);
+    }
+
+    /** @param array<string,mixed> $state */
+    private function recentlyNotified(array $state, string $code, \DateTimeImmutable $now): bool
+    {
+        // Older installations only have receipts for the current delivery events.
+        foreach ([
+            $state['last_alert_by_channel'][$code] ?? null,
+            $state['delivery_events'][self::EVENT_SECURITY_ALERT]['channels'][$code]['acknowledged_at'] ?? null,
+            $state['delivery_events'][self::EVENT_WEEKLY_REMINDER]['channels'][$code]['acknowledged_at'] ?? null,
+        ] as $value) {
+            $sent = $this->parseTimestamp($value);
+            if ($sent !== null && !$this->isIntervalElapsed($sent, $now, self::WEEKLY_INTERVAL_SECONDS)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** @param array<string, mixed> $receipt */

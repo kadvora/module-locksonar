@@ -37,7 +37,7 @@
                 <field id="heartbeat_enabled" translate="label comment" type="select" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Enable Periodic Health Heartbeat</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment>Disabled by default. Optionally send periodic status summaries confirming LockSonar vigilance is active even when no new vulnerabilities are detected.</comment>
+                    <comment>Scheduled scans only. Each channel skips the weekly summary if it received an alert or reminder in the past seven days.</comment>
                     <depends>
                         <field id="enabled">1</field>
                     </depends>
@@ -55,39 +55,49 @@
             <group id="feed" translate="label" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
                 <label>Feed Intelligence</label>
                 <field id="mode" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
-                    <label>Intelligence Feed Tier</label>
+                    <label>Feed access</label>
                     <source_model>Kadvora\LockSonar\Model\Config\Source\FeedMode</source_model>
-                    <comment>Community uses signed public threat intelligence. Pro authenticates with a Bearer token for rapid-response feeds.</comment>
+                    <comment>Community includes the signed public catalog and needs no account. Choose authenticated access only if your mirror operator supplied the URLs and token. This beta does not include a Pro subscription.</comment>
                 </field>
+                <field id="bearer_token" translate="label comment" type="obscure" sortOrder="60" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Mirror bearer token</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment>Stored encrypted. Check both mirror URLs under Advanced before saving. Only use a token issued for those endpoints.</comment>
+                    <depends>
+                        <field id="mode">pro</field>
+                    </depends>
+                </field>
+            </group>
+
+            <group id="feed_advanced" translate="label comment" type="text" sortOrder="25" showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Advanced / Custom Feed Mirror</label>
+                <comment>Community works with the defaults. Change these settings only for a trusted mirror. Verify both URLs and the signing key with its operator.</comment>
                 <field id="feed_url" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <config_path>locksonar/feed/feed_url</config_path>
                     <label>Signed Feed JSON URL</label>
                     <validate>required-entry validate-url</validate>
                     <comment>HTTPS URL (or local Docker service URL) pointing to feed-v1.json.</comment>
                 </field>
                 <field id="signature_url" translate="label comment" type="text" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <config_path>locksonar/feed/signature_url</config_path>
                     <label>Ed25519 Signature URL</label>
                     <validate>required-entry validate-url</validate>
                     <comment>Detached Ed25519 signature URL (feed-v1.json.sig) verified cryptographically prior to JSON parsing.</comment>
                 </field>
                 <field id="public_key_hex" translate="label comment" type="text" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <config_path>locksonar/feed/public_key_hex</config_path>
                     <label>Pinned Ed25519 Public Key (Hex)</label>
                     <validate>required-entry</validate>
                     <comment>64-character hexadecimal Ed25519 public key used to verify feed authenticity and reject tampered payloads.</comment>
                 </field>
                 <field id="stale_threshold_hours" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <config_path>locksonar/feed/stale_threshold_hours</config_path>
                     <label>Stale Feed Threshold (Hours)</label>
                     <validate>required-entry validate-digits validate-greater-than-zero</validate>
                     <comment>Mark intelligence as STALE_FEED when the feed timestamp exceeds this age in hours.</comment>
                 </field>
-                <field id="bearer_token" translate="label comment" type="obscure" sortOrder="60" showInDefault="1" showInWebsite="0" showInStore="0">
-                    <label>Pro Feed Bearer Token</label>
-                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
-                    <comment>Stored encrypted using Magento's encryption key. Sent only as an Authorization Bearer header when Pro mode is active.</comment>
-                    <depends>
-                        <field id="mode">pro</field>
-                    </depends>
-                </field>
                 <field id="allow_private_network" translate="label comment" type="select" sortOrder="70" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <config_path>locksonar/feed/allow_private_network</config_path>
                     <label>Allow Private Network / HTTP Feed Mirror</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <comment>Disabled by default (strict HTTPS + public IPs only). Enable only for air-gapped internal mirrors or local Docker development.</comment>
@@ -191,7 +201,7 @@
                 <field id="enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Enable Telegram Alerts</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                    <comment>Telegram receives the destination chat ID and alert. Both profiles include the store label and URL, event, security status and risk counts. Technical adds platform and PHP versions, priority advisory and CVE identifiers, affected components, mitigations and posture check codes and summaries. Executive includes aggregate risk and priority guidance.</comment>
+                    <comment>Telegram receives the chat ID, store label, event, status and risk counts. Technical adds the store URL, platform and PHP versions, priority findings, components and posture checks. Executive includes aggregate risk and priority guidance.</comment>
                 </field>
                 <field id="recipient_profile" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Recipient Profile</label>

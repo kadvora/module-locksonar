@@ -96,7 +96,7 @@ final class SnapshotTableRenderer
         $output->writeln('<info>Changes since ' . $comparison['previous_at'] . '</info>');
         $output->writeln('New means newly listed. Absence applies only to the rule checked.');
         if (in_array('not_checked', array_column($comparison['rows'], 'change'), true)) {
-            $output->writeln('not_checked means the change could not be verified. Review any current finding before closing the issue.');
+            $output->writeln('For not_checked items, the change could not be verified. Compare the listed sources and keep the issue open.');
         }
         $table = new Table($output);
         $table->setHeaders(['Domain', 'ID', 'Change', 'Previous status', 'Current status', 'Previous source', 'Evidence']);

@@ -66,11 +66,12 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
     $postureResults = $snapshot->getPostureResults();
     ?>
 
-    <?php if ($snapshot->getWarnings() !== []): ?>
+    <?php $warnings = $snapshot->getWarnings(includeCoverageLabel: false); ?>
+    <?php if ($warnings !== []): ?>
         <section class="ls-alert-banner ls-alert-warn" role="alert">
             <strong><?= $escaper->escapeHtml($partial ? __('Partial coverage') : __('Assessment notices')) ?></strong>
             <ul>
-                <?php foreach ($snapshot->getWarnings() as $error): ?>
+                <?php foreach ($warnings as $error): ?>
                     <li><?= $escaper->escapeHtml($error) ?></li>
                 <?php endforeach; ?>
             </ul>
@@ -248,7 +249,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                 <?php endforeach; ?>
             </dl>
             <?php if (!empty($counts['not_checked'])): ?>
-                <p class="ls-change-note"><?= $escaper->escapeHtml(__('“Not checked” means the change could not be verified. Review any current finding before closing the issue.')) ?></p>
+                <p class="ls-change-note"><?= $escaper->escapeHtml(__('For “Not checked” items, the change could not be verified. Compare the listed sources and keep the issue open.')) ?></p>
             <?php endif; ?>
             <?php if ($comparison['rows'] !== []): ?>
                 <details data-role="ls-comparison">
@@ -317,6 +318,15 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                 <p><?= $escaper->escapeHtml(__('No findings were recorded for the evaluated rules.')) ?></p>
             </div>
         <?php else: ?>
+            <?php if ($kpi['without_reference'] > 0): ?>
+                <p class="ls-coverage">
+                    <strong><?= $escaper->escapeHtml(__('Active third-party advisories')) ?></strong>
+                    <?= $escaper->escapeHtml(__(
+                        '%1 with a reference version, %2 without one. Check vendor guidance and platform compatibility. Keep these findings open until verified.',
+                        $kpi['with_reference'], $kpi['without_reference']
+                    )) ?>
+                </p>
+            <?php endif; ?>
             <div class="ls-table-toolbar" role="group" aria-label="<?= $escaper->escapeHtmlAttr(__('Filter and search findings')) ?>">
                 <div class="ls-filter-group">
                     <button type="button"
@@ -554,8 +564,13 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                             <span><?= $escaper->escapeHtml(__('Package:')) ?></span>
                                             <code><?= $escaper->escapeHtml($finding->getComposerPackage()) ?></code>
                                             <span class="ls-muted">
-                                                (<?= $escaper->escapeHtml($finding->getInstalledVersion() ?? 'unknown') ?>
-                                                &rarr; <?= $escaper->escapeHtml($finding->getFixedVersion() ?? 'see advisory') ?>)
+                                                <?= $escaper->escapeHtml($finding->getInstalledVersion() ?? __('Unknown')) ?>
+                                                · <?= $escaper->escapeHtml($finding->getFixedVersion() === null
+                                                    ? __('No fixed version listed')
+                                                    : __('Reference version %1', $finding->getFixedVersion())) ?>
+                                                <?php if ($finding->isPlatformRequirement()): ?>
+                                                    · <?= $escaper->escapeHtml(__('Required by the platform')) ?>
+                                                <?php endif; ?>
                                             </span>
                                         </div>
                                     <?php endif; ?>
@@ -587,7 +602,7 @@ $snapshot = $overrideSnapshot instanceof ScanSnapshot ? $overrideSnapshot : $vie
                                     <?php if ($finding->getExposureDays() !== null): ?>
                                         <strong class="ls-exposure-days"><?= (int) $finding->getExposureDays() ?>d</strong>
                                     <?php elseif ($finding->hasObservationGap()): ?>
-                                        <strong><?= $escaper->escapeHtml(__('Observation gap')) ?></strong>
+                                        <strong><?= $escaper->escapeHtml(__('Duration unknown')) ?></strong>
                                     <?php else: ?>
                                         <span class="ls-muted"><?= $escaper->escapeHtml(__('Unknown')) ?></span>
                                     <?php endif; ?>

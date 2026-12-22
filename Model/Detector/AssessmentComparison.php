@@ -87,7 +87,7 @@ final class AssessmentComparison
             $comparable = false;
             $basis = $entry['basis'] ?? '';
             if (!$healthy || !isset($this->absence[$key]) || $basis === ''
-                || $basis !== $this->basis($measured, $environment, $key, $entry['domain'])
+                || !$this->matchesBasis($basis, $measured, $environment, $key, $entry['domain'])
             ) {
                 $this->unmeasured[$key] = $basis;
             }
@@ -98,14 +98,16 @@ final class AssessmentComparison
             $after = $current[$key] ?? null;
             $domain = $finding->getObservationDomain();
             $baseline = $this->basis($old, $previous->getEnvironment(), $key, $domain);
-            $basis = $this->basis($measured, $environment, $key, $domain);
-            $covered = $canCompare && $basis !== '' && !in_array($domain, $old['uncertain'], true)
+            $covered = $canCompare && !in_array($domain, $old['uncertain'], true)
                 && ($before === null
-                    ? ($domain !== 'core' || $environment->getPatchStatus() === $previous->getEnvironment()->getPatchStatus())
-                    : $baseline === $basis);
+                    ? $this->basis($measured, $environment, $key, $domain) !== ''
+                        && ($domain !== 'core' || $environment->getPatchStatus() === $previous->getEnvironment()->getPatchStatus())
+                    : $this->matchesBasis($baseline, $measured, $environment, $key, $domain));
             $proof = $this->absence[$key] ?? null;
+            $lostFileCheck = $before?->getDetectionSource() === 'code-fingerprint'
+                && ($after?->getDetectionSource() ?? $proof) !== 'code-fingerprint';
             $change = match (true) {
-                !$covered || isset($pending[$key]) => 'not_checked',
+                !$covered || $lostFileCheck || isset($pending[$key]) => 'not_checked',
                 $before === null => 'new',
                 $after !== null => 'present',
                 $proof !== null => 'verified_absent',
@@ -142,7 +144,31 @@ final class AssessmentComparison
     }
 
     /** @param array<string,mixed> $context */
-    private function basis(array $context, EnvironmentProfile $environment, string $key, string $domain): string
+    private function matchesBasis(
+        string $baseline,
+        array $context,
+        EnvironmentProfile $environment,
+        string $key,
+        string $domain
+    ): bool {
+        if ($baseline === '') {
+            return false;
+        }
+        // Recreate the original digest for a one-way evidence upgrade, including
+        // pending entries written by beta.1. Never relax scope or rule identity.
+        return $baseline === $this->basis($context, $environment, $key, $domain)
+            || ($domain === 'core' && $environment->getPatchStatus() === 'consulted'
+                && $baseline === $this->basis($context, $environment, $key, $domain, 'no_adapter'));
+    }
+
+    /** @param array<string,mixed> $context */
+    private function basis(
+        array $context,
+        EnvironmentProfile $environment,
+        string $key,
+        string $domain,
+        ?string $priorAdapter = null
+    ): string
     {
         $rule = $context['rules'][$key] ?? null;
         if (!is_string($context['scope'] ?? null) || !is_string($rule) || $rule === ''
@@ -151,7 +177,7 @@ final class AssessmentComparison
             return '';
         }
         return hash('sha256', json_encode([
-            $context['scope'], $rule, $domain === 'core' ? $environment->getPatchStatus() : null,
+            $context['scope'], $rule, $domain === 'core' ? ($priorAdapter ?? $environment->getPatchStatus()) : null,
         ], JSON_THROW_ON_ERROR));
     }
 

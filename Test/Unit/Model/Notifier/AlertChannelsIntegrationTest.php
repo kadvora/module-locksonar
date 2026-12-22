@@ -409,11 +409,8 @@ final class AlertChannelsIntegrationTest extends TestCase
         self::assertCount(1, $deliveries);
         self::assertSame(AlertDeduplicator::EVENT_SECURITY_ALERT, $deliveries[0]['event']);
 
-        // Record heartbeat timestamp to isolate reminder vs heartbeat checks cleanly
-        $stateAfterAlert = $storage->getAlertState();
-        self::assertNotEmpty($stateAfterAlert['last_hash']);
-        $stateAfterAlert['last_heartbeat_at'] = $day0->format(\DateTimeInterface::ATOM);
-        $storage->saveAlertState($stateAfterAlert);
+        self::assertSame([], $pool->dispatchSnapshot($exposedSnapshot, $day0->modify('+43 seconds')));
+        self::assertArrayNotHasKey('last_heartbeat_at', $storage->getAlertState());
 
         // 2. Identical snapshot 2 hours later -> suppressed ([] returned)
         $day0Plus2h = new \DateTimeImmutable('2026-12-01T12:00:00+00:00');
@@ -430,10 +427,6 @@ final class AlertChannelsIntegrationTest extends TestCase
         self::assertSame(AlertDeduplicator::EVENT_WEEKLY_REMINDER, $deliveries[1]['event']);
 
         // 4. RESOLVED snapshot before next heartbeat window -> clears active state (last_hash=null, seen_exploited_map=[])
-        $stateWithRecentHeartbeat = $storage->getAlertState();
-        $stateWithRecentHeartbeat['last_heartbeat_at'] = $day7->format(\DateTimeInterface::ATOM);
-        $storage->saveAlertState($stateWithRecentHeartbeat);
-
         $day8 = new \DateTimeImmutable('2026-12-09T10:00:00+00:00');
         $resolvedDispatch = $pool->dispatchSnapshot($resolvedSnapshot, $day8);
         self::assertSame([], $resolvedDispatch);
@@ -442,7 +435,9 @@ final class AlertChannelsIntegrationTest extends TestCase
 
         // 5. 7 days after last heartbeat while PROTECTED -> CRON_HEARTBEAT triggers
         $day14 = new \DateTimeImmutable('2026-12-15T10:00:00+00:00');
-        $heartbeat = $pool->dispatchSnapshot($resolvedSnapshot, $day14);
+        self::assertSame([], $pool->dispatchSnapshot($resolvedSnapshot, $day14));
+        $cron = new NotificationPool($deduplicator, new NullLogger(), [$webhookChannel], scheduled: true);
+        $heartbeat = $cron->dispatchSnapshot($resolvedSnapshot, $day14);
         self::assertArrayHasKey('webhook', $heartbeat);
         self::assertSame(AlertDeduplicator::EVENT_CRON_HEARTBEAT, $heartbeat['webhook']->getEventType());
         self::assertCount(3, $deliveries);

@@ -448,6 +448,30 @@ final class ChannelsTest extends TestCase
         self::assertStringContainsString('format is invalid', $badTokenResult->getMessage());
     }
 
+    public function testTelegramExecutiveDeliveryOmitsTheStoreOriginAndFindingDetails(): void
+    {
+        $config = $this->createConfigProvider([
+            NotifierConfigProvider::XML_PATH_TELEGRAM_BOT_TOKEN => '12345:synthetic_token',
+            NotifierConfigProvider::XML_PATH_TELEGRAM_CHAT_ID => '-1001234567890',
+            'web/secure/base_url' => 'https://private-store.example/',
+        ]);
+        $payload = [];
+        $httpClient = $this->createStub(HttpPostClientInterface::class);
+        $httpClient->method('postJson')->willReturnCallback(
+            static function (string $url, string $jsonBody) use (&$payload): HttpResponse {
+                $payload = json_decode($jsonBody, true, 512, JSON_THROW_ON_ERROR);
+                return new HttpResponse(200, '{"ok":true}');
+            }
+        );
+        $channel = new TelegramChannel($config, new MessageFormatter(), $httpClient, new NullLogger());
+        $result = $channel->send($this->makeSnapshot(), AlertDeduplicator::EVENT_SECURITY_ALERT, 'executive');
+
+        self::assertTrue($result->isSuccess());
+        self::assertStringContainsString('Magento Store', $payload['text']);
+        self::assertStringNotContainsString('private-store.example', $payload['text']);
+        self::assertStringNotContainsString('CVE-2025-54236', $payload['text']);
+    }
+
     public function testWebhookChannelHmacSignatureVerifiedByteForByte(): void
     {
         $hmacSecret = 'whsec_super_secret_hmac_key_999';

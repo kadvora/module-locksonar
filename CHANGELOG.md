@@ -1,5 +1,13 @@
 # LockSonar release notes
 
+## v2.0.0-beta.2 · Patch history and shorter alerts
+
+- Keep per-rule history when patch checks become available. Require positive evidence to close findings and retain uncertainty when coverage drops.
+- Restrict heartbeat delivery and retries to cron. Skip channels recently notified of security issues.
+- Group technical alerts by package, highlight critical and known exploited issues and direct readers to full reports. Keep both webhook schemas unchanged.
+- Distinguish product requirements from available version references without reducing severity. Explain gaps, simplify feed configuration and keep status words together in printed reports.
+- Document [permanent removal](OPERATIONS.md#retire-the-module-permanently) separately from recovery.
+
 ## v2.0.0-beta.1 · First public beta
 
 Test in a disposable Magento Open Source 2.4.8 or 2.4.9 installation on PHP 8.4 with synthetic data. Use desktop Admin. [Install the beta and review your first result](OPERATIONS.md#try-the-beta) or [explore the simulated demo](https://kadvora.github.io/locksonar/).

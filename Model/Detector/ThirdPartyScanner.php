@@ -43,7 +43,8 @@ class ThirdPartyScanner
         }
 
         $root = rtrim($projectRoot ?? $this->directoryList->getRoot(), DIRECTORY_SEPARATOR);
-        $composerPackages = ComposerInventory::forRoot($root, $inventory)->versions;
+        $inventory = ComposerInventory::forRoot($root, $inventory);
+        $composerPackages = $inventory->versions;
         $modulePaths = $modulePathsOverride;
         $metadata = [];
         $byPackage = null;
@@ -189,7 +190,8 @@ class ThirdPartyScanner
                 ltrim($installedVersion, 'vV'),
                 $resolvedFixedVersion,
                 $publishedAt,
-                is_string($advisory['cvss_source'] ?? null) ? $advisory['cvss_source'] : 'unknown'
+                is_string($advisory['cvss_source'] ?? null) ? $advisory['cvss_source'] : 'unknown',
+                isset($inventory->platformRequirements[$composerPackage], $composerPackages[$composerPackage])
             );
         }
 

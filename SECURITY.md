@@ -6,7 +6,7 @@ LockSonar (`Kadvora_LockSonar`) is a passive, read-only security monitor built f
 
 | Component | Versions in scope | Target PHP range |
 | --- | --- | --- |
-| `kadvora/module-locksonar` | `1.x` and `2.0.0-beta.1` (Magento / Mage-OS / Adobe Commerce `2.4.6–2.4.9+`) | `8.1 – 8.5` |
+| `kadvora/module-locksonar` | `1.x`, `2.0.0-beta.1` and `2.0.0-beta.2` (Magento / Mage-OS / Adobe Commerce `2.4.6–2.4.9+`) | `8.1 – 8.5` |
 | `kadvora/locksonar-threat-feed` | Schema `1.0.0` (`locksonar-community-v1`) | `8.1 – 8.5` |
 
 See the [integration matrix](COMPATIBILITY.md) for the editions and runtimes tested together.

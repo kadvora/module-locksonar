@@ -129,6 +129,8 @@ class DashboardViewModel implements ArgumentInterface
      *     mitigated_count: int,
      *     core_count: int,
      *     third_party_count: int,
+     *     with_reference: int,
+     *     without_reference: int,
      *     posture_pass: int,
      *     posture_warn: int,
      *     posture_fail: int,
@@ -144,6 +146,7 @@ class DashboardViewModel implements ArgumentInterface
         $mitigatedCount = 0;
         $coreCount = 0;
         $thirdPartyCount = 0;
+        $withReference = $withoutReference = 0;
 
         foreach ($snapshot->getFindings() as $finding) {
             if ($this->isThirdPartyFinding($finding)) {
@@ -154,6 +157,13 @@ class DashboardViewModel implements ArgumentInterface
 
             if ($finding->getStatus() === Finding::STATUS_ACTIVE_EXPOSURE) {
                 $activeCount++;
+                if ($this->isThirdPartyFinding($finding)) {
+                    if ($finding->getFixedVersion() === null) {
+                        $withoutReference++;
+                    } else {
+                        $withReference++;
+                    }
+                }
                 if (strtoupper(trim($finding->getSeverity())) === Finding::SEVERITY_CRITICAL) {
                     $criticalCount++;
                 }
@@ -199,6 +209,8 @@ class DashboardViewModel implements ArgumentInterface
             'mitigated_count' => $mitigatedCount,
             'core_count' => $coreCount,
             'third_party_count' => $thirdPartyCount,
+            'with_reference' => $withReference,
+            'without_reference' => $withoutReference,
             'posture_pass' => $posturePass,
             'posture_warn' => $postureWarn,
             'posture_fail' => $postureFail,

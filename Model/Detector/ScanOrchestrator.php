@@ -151,11 +151,11 @@ class ScanOrchestrator implements ScanRunnerInterface
             $issues[] = 'A version or constraint could not be evaluated.';
         }
         if ($unverifiedPatch) {
-            $issues[] = 'Patch records could not be verified against the required evidence.';
+            $issues[] = 'Patch records alone could not confirm a fix. Check the required files and patch status before closing the issue.';
         }
         if ($environment->getPatchStatus() === 'failed') {
             $uncertainCore = true;
-            $issues[] = 'The patch-status adapter failed.';
+            $issues[] = 'The patch check failed. Ask your integrator to check the status tool and scan again.';
         } elseif ($environment->getPatchStatus() === 'no_adapter'
             && in_array('magento/quality-patches', $environment->getPatchTools(), true)
         ) {
@@ -163,7 +163,7 @@ class ScanOrchestrator implements ScanRunnerInterface
             $issues[] = 'Quality Patches Tool detected without a supported status adapter.';
         }
         if (!$environment->isInventoryComplete()) {
-            $issues[] = 'Production package inventory unavailable or incomplete.';
+            $issues[] = 'The package inventory is incomplete. Check that composer.lock is readable and scan again.';
         }
         if ($environment->getDistribution() === EnvironmentProfile::DIST_UNKNOWN
             || $environment->getBranch() === '' || $matchedRules === 0
@@ -202,8 +202,13 @@ class ScanOrchestrator implements ScanRunnerInterface
         [$findings, $unobserved] = $this->exposureWindowTracker->track(
             $findings, $now, $previousSnapshot, $uncertainDomains, $comparison->unmeasured()
         );
+        if ($previousEnv?->getPatchStatus() === 'consulted' && $environment->getPatchStatus() === 'no_adapter'
+            && in_array('not_checked', array_column($changes['rows'] ?? [], 'change'), true)
+        ) {
+            $issues[] = 'The patch status tool is no longer available. Restore it and scan again to compare patches.';
+        }
         if ($unobserved !== []) {
-            $issues[] = 'Some previous findings lack evidence of absence.';
+            $issues[] = ScanSnapshot::PENDING_EVIDENCE;
         }
         $findings = $this->sortFindings($findings);
 

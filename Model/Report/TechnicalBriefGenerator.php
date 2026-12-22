@@ -178,11 +178,17 @@ final class TechnicalBriefGenerator
                 }
                 if ($finding->getComposerPackage() !== null) {
                     $lines[] = sprintf(
-                        '- **Affected Package:** `%s` (Installed: `%s`, Fixed Version: `%s`)',
+                        '- **Affected Package:** `%s` (Installed: `%s`, Reference version: `%s`)',
                         $finding->getComposerPackage(),
                         $finding->getInstalledVersion() ?? 'unknown',
-                        $finding->getFixedVersion() ?? 'see advisory'
+                        $finding->getFixedVersion() ?? 'No fixed version listed'
                     );
+                    if ($finding->isPlatformRequirement()) {
+                        $lines[] = '- Required by the platform. Check product compatibility before choosing a release.';
+                    }
+                    if ($finding->getFixedVersion() === null) {
+                        $lines[] = '- Consult the vendor advisory for fixes or interim safeguards. Keep the finding open.';
+                    }
                 }
                 if ($finding->getPatchIdentifiers() !== []) {
                     $lines[] = sprintf('- **Vendor Patch Identifiers:** `%s`', implode('`, `', $finding->getPatchIdentifiers()));
@@ -337,9 +343,9 @@ final class TechnicalBriefGenerator
     private function comparisonLimits(ScanSnapshot $snapshot, bool $hasComparison): string
     {
         if ($hasComparison) {
-            return 'Newly listed means added to the findings since the previous assessment. '
-                . 'Exposure onset is unknown from the comparison. Verified absence applies to the evidence checked. '
-                . '“Not checked” means the change could not be verified. Review any current finding before closing the issue.';
+            return 'Findings added since the previous assessment may be older. '
+                . 'Verified absence applies only to the rule checked. '
+                . 'For “Not checked” items, the change could not be verified. Compare the listed sources and keep the issue open.';
         }
 
         return ComparisonNotice::unavailable($snapshot);
@@ -517,6 +523,7 @@ final class TechnicalBriefGenerator
             'composer_package' => $finding->getComposerPackage(),
             'installed_version' => $finding->getInstalledVersion(),
             'fixed_version' => $finding->getFixedVersion(),
+            'platform_requirement' => $finding->isPlatformRequirement(),
             'exposure_window' => [
                 'first_observed_at' => $firstObserved,
                 'first_exposed_at' => $firstObserved,
